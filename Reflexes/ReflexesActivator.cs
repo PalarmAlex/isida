@@ -429,6 +429,27 @@ namespace ISIDA.Reflexes
           _activeGlobalCurTriggerStimulusID = 0;
           _activeGeneticReflexID = 0;
         }
+        else
+        {
+          // Вариант «командный мусор»: действенный канал без б/у-рефлекса — нейтральное
+          // предъявление. Стимул не вызвал ни б/у, ни условного УР, значит в текущем контексте
+          // он ничего не предсказывает; копим латентное торможение, чтобы такой стимул
+          // медленнее собирал условные связи. В историю испытания НЕ пишем (RecordStimulus
+          // вызывался бы только при US) — прекондиция, вторичное обусловливание и
+          // компаунд-гейт не затрагиваются.
+          // Условие по фразовому пульсу защищает от двойного счёта: канал фразы/команды
+          // (InfluenceActionSystem поднимает PhraseStimulusActivated раньше
+          // TriggerStimulusActivated) уже записал этот стимул как CS через pending-механизм.
+          if (_activeCurReflexTriggerStimulusID > 0
+              && !_isChainActive
+              && _activatedFromPhrasePulse != pulseCount)
+          {
+            _reflexFormationService.RegisterNeutralPresentation(
+                _activeCurReflexTriggerStimulusID,
+                _activeCurBaseID,
+                _activeCurBaseStyleID);
+          }
+        }
       }
       finally
       {

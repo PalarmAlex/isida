@@ -514,6 +514,15 @@ namespace ISIDA.Reflexes
       public float LatentInhibitionMinFactor { get; set; } = 0.4f;
 
       /// <summary>
+      /// Период пассивного распада накопителей латентного торможения (в пульсах): раз в этот
+      /// промежуток каждый счётчик неподкреплённых предъявлений уменьшается вдвое.
+      /// Нужен, чтобы «шум» (стимулы, которые просто перестали предъявляться) не застревал
+      /// навсегда на нижнем полу множителя и не продолжал тормозить обучение, если стимул
+      /// снова стал информативным. 0 или отрицательное значение — распад выключен.
+      /// </summary>
+      public int LatentInhibitionDecayPeriodPulses { get; set; } = 1000;
+
+      /// <summary>
       /// Прибавка к C_min при вычислении стартовой крепости нового УР:
       /// C₀ = (C_min + InitialStrengthBonus) / K(order).
       /// </summary>
@@ -1611,7 +1620,13 @@ namespace ISIDA.Reflexes
 
         RemoveExpiredReflexes();
         if (ConditionedReflexFormationService.IsInitialized)
+        {
           ConditionedReflexFormationService.Instance.ProcessPendingExtinction(_currentAgentLifetime);
+          // Пассивный распад накопителей латентного торможения: «шум», который перестал
+          // предъявляться, со временем забывается и не держит стимул на нижнем полу
+          // множителя обучаемости навсегда.
+          ConditionedReflexFormationService.Instance.ApplyLatentInhibitionPassiveDecay(_currentAgentLifetime);
+        }
       }
       catch (Exception ex)
       {
@@ -1748,6 +1763,66 @@ namespace ISIDA.Reflexes
 
       // Проверка Level3 (пусковой стимул)
       return reflex.Level3 == conditions[2];
+    }
+
+    /// <summary>
+    /// Есть ли условный рефлекс на образ-стимул в заданном контексте (Level1 и Level2).
+    /// <para>
+    /// Используется сервисом формирования условных рефлексов как фильтр накопления латентного
+    /// торможения: стимул, на который уже есть УР в этом же контексте, не «известная константа
+    /// среды» и латентного торможения не копит. Контекстную проверку делает именно этот класс,
+    /// потому что только он владеет и реестром УР (Level2 хранит ID стилей), и реестром образов
+    /// стилей (перевод образа Level2 в набор ID стилей).
+    /// </para>
+    /// </summary>
+    /// <param name="level3">ID образа-стимула (Level3).</param>
+    /// <param name="baseState">Level1 гомеостаза в момент предъявления (−1/0/1).</param>
+    /// <param name="styleImageId">ID образа сочетания стилей (Level2); 0 — стили не заданы.</param>
+    /// <returns>True, если УР на образ в этом контексте существует.</returns>
+    public bool HasConditionedReflexInContext(int level3, int baseState, int styleImageId)
+    {
+      if (level3 <= 0)
+        return false;
+
+      // Level2 УР хранит ID стилей, а в накопителе латентного торможения хранится ID образа
+      // стилей — раскрываем образ в набор ID для сопоставления.
+      List<int> contextStyleIds = null;
+      if (styleImageId > 0)
+      {
+        var styleImage = _perceptionImagesSystem.GetAllBehaviorStyleImagesList()
+            .FirstOrDefault(img => img.Id == styleImageId);
+        if (styleImage == null)
+          return false;
+        contextStyleIds = styleImage.BehaviorStylesList?.OrderBy(x => x).ToList();
+      }
+
+      _lock.EnterReadLock();
+      try
+      {
+        foreach (var reflex in _conditionedReflexes.Values)
+        {
+          if (reflex.Level3 != level3)
+            continue;
+          if (reflex.Level1 != baseState)
+            continue;
+
+          // Контекст по стилям неизвестен (образ не задан): считаем достаточным совпадение
+          // Level1. Такой стимул уже информативен, и копить на него торможение нельзя —
+          // безопаснее ошибиться в сторону «не тормозить обусловленный CS».
+          if (contextStyleIds == null)
+            return true;
+
+          var reflexStyles = reflex.Level2?.OrderBy(x => x).ToList() ?? new List<int>();
+          if (reflexStyles.SequenceEqual(contextStyleIds))
+            return true;
+        }
+      }
+      finally
+      {
+        _lock.ExitReadLock();
+      }
+
+      return false;
     }
 
     /// <summary>
@@ -2092,6 +2167,9 @@ namespace ISIDA.Reflexes
             case "LatentInhibitionMinFactor":
               _settings.LatentInhibitionMinFactor = ParseF();
               break;
+            case "LatentInhibitionDecayPeriodPulses":
+              _settings.LatentInhibitionDecayPeriodPulses = ParseI();
+              break;
             case "InitialStrengthBonus":
               _settings.InitialStrengthBonus = ParseF();
               break;
@@ -2223,6 +2301,7 @@ namespace ISIDA.Reflexes
             "# CompetitiveLearningRequiresCompound: Kamin только при совместном предъявлении CS (true/false)",
             "# LatentInhibitionStrength: сила латентного торможения за CS без US (0 — выключено)",
             "# LatentInhibitionMinFactor: нижняя граница множителя латентного торможения (0..1)",
+            "# LatentInhibitionDecayPeriodPulses: период пассивного распада счётчиков латентного торможения (пульсы; 0 — выключен)",
             "# InitialStrengthBonus: прибавка к C_min в стартовой крепости C0=(C_min+bonus)/K",
             "# AuthoritativeStrength: крепость авторитарной записи (до понижения по порядку)",
             "# EstablishedStrengthThreshold: порог MaxAchievedStrength для IsEstablished",
@@ -2261,6 +2340,7 @@ namespace ISIDA.Reflexes
         lines.Add($"CompetitiveLearningRequiresCompound={_settings.CompetitiveLearningRequiresCompound}");
         lines.Add($"LatentInhibitionStrength={F(_settings.LatentInhibitionStrength)}");
         lines.Add($"LatentInhibitionMinFactor={F(_settings.LatentInhibitionMinFactor)}");
+        lines.Add($"LatentInhibitionDecayPeriodPulses={_settings.LatentInhibitionDecayPeriodPulses.ToString(inv)}");
         lines.Add($"InitialStrengthBonus={F(_settings.InitialStrengthBonus)}");
         lines.Add($"AuthoritativeStrength={F(_settings.AuthoritativeStrength)}");
         lines.Add($"EstablishedStrengthThreshold={F(_settings.EstablishedStrengthThreshold)}");

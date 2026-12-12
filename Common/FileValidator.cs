@@ -32,6 +32,14 @@ namespace ISIDA.Common
       public const string SensoryAssociationsFields =
           "# Format: EarlierImageId|LaterImageId|Strength|LastStrengthen|BirthTime|MaxAchievedStrength";
 
+      // Латентное торможение: счётчики неподкреплённых предъявлений CS
+      public const string LatentInhibitionFormat =
+          "# LatentInhibition: накопители неподкреплённых предъявлений CS (латентное торможение)";
+      public const string LatentInhibitionFields =
+          "# Format: ImageId|ToneId|MoodId|BaseState|StyleImageId|Count";
+      public const string LatentInhibitionContext =
+          "# Контекст: BaseState — Level1 гомеостаза, StyleImageId — образ сочетания стилей поведения (Level2)";
+
       // Образы восприятия (пусковые стимулы для условных рефлексов)
       public const string PerceptionImagesFormat = "# ID|InfluenceActionsList|PhraseIdList|CommandPatternIdList|VisualColorId";
       public const string PerceptionImagesLists = "# Формат списков: id1,id2,id3";

@@ -4,8 +4,10 @@ using ISIDA.Gomeostas;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
+using static ISIDA.Common.FileValidator;
 
 namespace ISIDA.Reflexes
 {
@@ -65,6 +67,20 @@ namespace ISIDA.Reflexes
       _gomeostas = gomeostas ?? throw new ArgumentNullException(nameof(gomeostas));
       _geneticReflexes = geneticReflexes ?? throw new ArgumentNullException(nameof(geneticReflexes));
       _conditionedReflexes = conditionedReflexes ?? throw new ArgumentNullException(nameof(conditionedReflexes));
+
+      try
+      {
+        EnsureDataDirectory();
+        // Накопители латентного торможения читаем при старте: «знакомство со средой» —
+        // долговременная память симбионта, без загрузки торможение обнулялось бы
+        // при каждом рестарте и не имело бы смысла.
+        LoadLatentInhibition();
+      }
+      catch (Exception ex)
+      {
+        Logger.Error(ex.Message);
+        throw;
+      }
     }
 
     #endregion
@@ -132,6 +148,12 @@ namespace ISIDA.Reflexes
     private int _pendingCsToneId;
     private int _pendingCsMoodId;
 
+    // Контекст предъявления pending-CS (Level1 гомеостаза и образ стилей Level2).
+    // Без него накопитель латентного торможения нельзя привязать к контексту: CS,
+    // «известный» в одном сочетании стилей, остаётся новым в другом.
+    private int _pendingCsBaseState;
+    private int _pendingCsStyleImageId;
+
     /// <summary>
     /// CS, предъявленные в текущем испытании (в окне τ от последнего стимула).
     /// Нужны, чтобы отличить классический Kamин blocking (компаунд: два CS предъявлены
@@ -142,13 +164,86 @@ namespace ISIDA.Reflexes
     private readonly List<StimulusRecord> _trialConditionedStimuli = new List<StimulusRecord>();
 
     /// <summary>
-    /// Число неподкреплённых предъявлений CS (ключ: образ/тон/настроение) — накопитель
-    /// латентного торможения (Lubov–Moore, 1959): стимул, многократно встреченный без US,
-    /// «известная константа среды», обусловливается медленнее. Это природный анти-мусорный
-    /// фильтр: он карает НЕинформативный CS, а не «второй CS на тот же US».
+    /// Число неподкреплённых предъявлений CS (ключ: образ/тон/настроение + КОНТЕКСТ — Level1
+    /// гомеостаза и образ стилей Level2) — накопитель латентного торможения (Lubov–Moore, 1959):
+    /// стимул, многократно встреченный без US В ЭТОМ ЖЕ КОНТЕКСТЕ, «известная константа среды»,
+    /// обусловливается медленнее. Это природный анти-мусорный фильтр: он карает
+    /// НЕинформативный CS, а не «второй CS на тот же US».
+    /// <para>
+    /// Контекст в ключе обязателен: один и тот же образ в разных сочетаниях стилей/состояниях —
+    /// разные стимулы. Накопитель персистится (см. <see cref="LatentInhibitionFileName"/>):
+    /// иначе смысла в торможении нет — «знакомство со средой» терялось бы при каждом рестарте.
+    /// </para>
     /// </summary>
-    private readonly Dictionary<(int Image, int Tone, int Mood), int> _csUnreinforcedPresentations =
-        new Dictionary<(int Image, int Tone, int Mood), int>();
+    private readonly Dictionary<LatentInhibitionKey, int> _csUnreinforcedPresentations =
+        new Dictionary<LatentInhibitionKey, int>();
+
+    /// <summary>
+    /// Имя файла накопителей латентного торможения (<c>Data\Reflexes\LatentInhibition.dat</c>).
+    /// </summary>
+    private const string LatentInhibitionFileName = "LatentInhibition";
+
+    /// <summary>
+    /// Пульс, на котором последний раз применялся пассивный распад накопителей.
+    /// Нужен, чтобы распад считался по числу ПРОШЕДШИХ периодов, а не по кратности пульса:
+    /// движок может перескочить несколько периодов разом.
+    /// </summary>
+    private int _lastLatentDecayPulse;
+
+    /// <summary>
+    /// Ключ накопителя латентного торможения: образ CS + его модальности + контекст
+    /// предъявления (Level1 гомеостаза и образ стилей Level2).
+    /// </summary>
+    private struct LatentInhibitionKey : IEquatable<LatentInhibitionKey>
+    {
+      /// <summary>ID образа-стимула (Level3).</summary>
+      public int Image;
+      /// <summary>ID тона стимула. 0 — нормальный.</summary>
+      public int Tone;
+      /// <summary>ID настроения стимула. 0 — нормальное.</summary>
+      public int Mood;
+      /// <summary>Level1 гомеостаза в момент предъявления (−1/0/1).</summary>
+      public int BaseState;
+      /// <summary>ID образа сочетания стилей поведения (Level2) в момент предъявления.</summary>
+      public int StyleImage;
+
+      /// <summary>Создаёт ключ накопителя.</summary>
+      /// <param name="image">ID образа-стимула.</param>
+      /// <param name="tone">ID тона.</param>
+      /// <param name="mood">ID настроения.</param>
+      /// <param name="baseState">Level1 гомеостаза.</param>
+      /// <param name="styleImage">ID образа стилей (Level2).</param>
+      public LatentInhibitionKey(int image, int tone, int mood, int baseState, int styleImage)
+      {
+        Image = image;
+        Tone = tone;
+        Mood = mood;
+        BaseState = baseState;
+        StyleImage = styleImage;
+      }
+
+      /// <inheritdoc />
+      public bool Equals(LatentInhibitionKey other) =>
+          Image == other.Image && Tone == other.Tone && Mood == other.Mood &&
+          BaseState == other.BaseState && StyleImage == other.StyleImage;
+
+      /// <inheritdoc />
+      public override bool Equals(object obj) => obj is LatentInhibitionKey other && Equals(other);
+
+      /// <inheritdoc />
+      public override int GetHashCode()
+      {
+        unchecked
+        {
+          int hash = Image;
+          hash = hash * 397 ^ Tone;
+          hash = hash * 397 ^ Mood;
+          hash = hash * 397 ^ BaseState;
+          hash = hash * 397 ^ StyleImage;
+          return hash;
+        }
+      }
+    }
 
     /// <summary>
     /// Добавление стимула в историю
@@ -235,6 +330,8 @@ namespace ISIDA.Reflexes
             _pendingCsStimulusImageId = stimulusImageId;
             _pendingCsToneId = toneId;
             _pendingCsMoodId = moodId;
+            _pendingCsBaseState = baseState;
+            _pendingCsStyleImageId = behaviorStyleImageId;
           }
         }
       }
@@ -296,52 +393,88 @@ namespace ISIDA.Reflexes
     }
 
     /// <summary>
+    /// Фиксирует НЕйтральное предъявление стимула командного/действенного канала
+    /// (вариант «командный мусор»): счётчик неподкреплённых предъявлений латентного
+    /// торможения инкрементируется, но запись в историю испытания НЕ создаётся.
+    /// <para>
+    /// Отличие от <see cref="RecordStimulus"/>: без записи в <c>_lastConditionedStimulus</c>
+    /// и <c>_trialConditionedStimuli</c> и без постановки pending-CS — этот метод не должен
+    /// ломать сенсорную прекондицию, вторичное обусловливание и компаунд-гейт Кмина.
+    /// </para>
+    /// <para>
+    /// Зачем: у-рефлексы строятся и по командному каналу, и именно командный стимул
+    /// (в отличие от вербального) плохо контролируется и часто собирает мусор. Нейтральный
+    /// в текущем контексте стимул, предъявленный командой без б/у-рефлекса, должен
+    /// медленнее образовывать связи — это анти-мусорный фильтр латентного торможения.
+    /// </para>
+    /// </summary>
+    /// <param name="stimulusImageId">ID образа-стимула (Level3).</param>
+    /// <param name="baseState">Level1 гомеостаза в момент предъявления.</param>
+    /// <param name="behaviorStyleImageId">ID образа стилей (Level2) в момент предъявления.</param>
+    public void RegisterNeutralPresentation(int stimulusImageId, int baseState, int behaviorStyleImageId)
+    {
+      RegisterUnreinforcedPresentation(stimulusImageId, 0, 0, baseState, behaviorStyleImageId);
+    }
+
+    /// <summary>
     /// Фиксирует факт неподкреплённого предъявления CS (накопитель латентного торможения).
     /// <para>
     /// Латентное торможение (Lubov–Moore, 1959) по смыслу наказывает только НЕинформативный
     /// CS — «известную константу среды», которая ничего не предсказывает. Если на образ уже
-    /// есть условный рефлекс, стимул перестал быть константой: он предсказывает US/другой CS.
-    /// Для такого CS угасание идёт своим механизмом (<c>ApplyActiveExtinctionForStimulus</c>),
-    /// а латентное торможение не накапливается — иначе обусловленный стимул, застрявший чуть
-    /// ниже порога γ, сам бы себя хоронил (самоподдерживающаяся ловушка «всегда слабый CS»).
+    /// есть условный рефлекс В ЭТОМ ЖЕ КОНТЕКСТЕ, стимул перестал быть константой: он
+    /// предсказывает US/другой CS. Для такого CS угасание идёт своим механизмом
+    /// (<c>ApplyActiveExtinctionForStimulus</c>), а латентное торможение не накапливается —
+    /// иначе обусловленный стимул, застрявший чуть ниже порога γ, сам бы себя хоронил
+    /// (самоподдерживающаяся ловушка «всегда слабый CS»).
+    /// </para>
+    /// <para>
+    /// Контекст (Level1 гомеостаза + образ стилей Level2) входит в ключ накопителя: «нейтральный
+    /// в текущем контексте» — это и есть предмет ТЗ. Один образ в другом сочетании стилей —
+    /// другой стимул, и его накопитель ведётся отдельно.
     /// </para>
     /// </summary>
     /// <param name="imageId">Образ-стимул.</param>
     /// <param name="toneId">Тон.</param>
     /// <param name="moodId">Настроение.</param>
-    private void RegisterUnreinforcedPresentation(int imageId, int toneId, int moodId)
+    /// <param name="baseState">Level1 гомеостаза в момент предъявления.</param>
+    /// <param name="styleImageId">ID образа стилей (Level2) в момент предъявления.</param>
+    private void RegisterUnreinforcedPresentation(
+        int imageId, int toneId, int moodId, int baseState, int styleImageId)
     {
       if (imageId <= 0)
         return;
 
-      // Фильтр (a): обусловленный CS (есть хотя бы один УР на этот образ) — не «константа
-      // среды», латентное торможение на него не копим.
-      if (HasConditionedReflexForImage(imageId))
+      // Фильтр (a): обусловленный CS (есть хотя бы один УР на этот образ в этом же контексте) —
+      // не «константа среды», латентное торможение на него не копим.
+      if (HasConditionedReflexInContext(imageId, baseState, styleImageId))
         return;
 
-      var key = (imageId, toneId, moodId);
+      var key = new LatentInhibitionKey(imageId, toneId, moodId, baseState, styleImageId);
       int count;
       _csUnreinforcedPresentations.TryGetValue(key, out count);
       _csUnreinforcedPresentations[key] = count + 1;
     }
 
     /// <summary>
-    /// Есть ли на образ-стимул хотя бы один условный рефлекс (любого порядка/тона/настроения).
-    /// Такой стимул информативен (что-то предсказывает) и не подлежит латентному торможению.
+    /// Есть ли на образ-стимул хотя бы один условный рефлекс В ЗАДАННОМ КОНТЕКСТЕ
+    /// (Level1 = <paramref name="baseState"/>, Level2 = стили образа
+    /// <paramref name="styleImageId"/>). Такой стимул информативен (что-то предсказывает)
+    /// и не подлежит латентному торможению.
+    /// <para>
+    /// Контекстную проверку делает <see cref="ConditionedReflexesSystem"/>, потому что только
+    /// он владеет и реестром УР, и реестром образов стилей (Level2 хранит ID стилей, а не образ).
+    /// </para>
     /// </summary>
     /// <param name="imageId">Образ-стимул (Level3).</param>
-    /// <returns>True, если УР на образ существует.</returns>
-    private bool HasConditionedReflexForImage(int imageId)
+    /// <param name="baseState">Level1 гомеостаза.</param>
+    /// <param name="styleImageId">ID образа сочетания стилей (Level2).</param>
+    /// <returns>True, если УР на образ в этом контексте существует.</returns>
+    private bool HasConditionedReflexInContext(int imageId, int baseState, int styleImageId)
     {
       if (imageId <= 0)
         return false;
 
-      foreach (var r in _conditionedReflexes.GetAllConditionedReflexes())
-      {
-        if (r.Level3 == imageId)
-          return true;
-      }
-      return false;
+      return _conditionedReflexes.HasConditionedReflexInContext(imageId, baseState, styleImageId);
     }
 
     /// <summary>
@@ -351,15 +484,13 @@ namespace ISIDA.Reflexes
     /// навсегда стал «известной константой среды». Половинчатый распад сохраняет и
     /// тормозящий эффект для хронически шумовых CS, и обратимость для полезного стимула.
     /// </summary>
-    /// <param name="imageId">Образ-стимул.</param>
-    /// <param name="toneId">Тон.</param>
-    /// <param name="moodId">Настроение.</param>
-    private void DecayLatentInhibition(int imageId, int toneId, int moodId)
+    /// <param name="conditionedStimulus">Запись подкреплённого CS (контекст берётся из неё).</param>
+    private void DecayLatentInhibition(StimulusRecord conditionedStimulus)
     {
-      if (imageId <= 0)
+      if (conditionedStimulus == null || conditionedStimulus.StimulusImageId <= 0)
         return;
 
-      var key = (imageId, toneId, moodId);
+      var key = MakeKey(conditionedStimulus);
       int count;
       if (!_csUnreinforcedPresentations.TryGetValue(key, out count))
         return;
@@ -372,8 +503,62 @@ namespace ISIDA.Reflexes
     }
 
     /// <summary>
+    /// Пассивный распад накопителей латентного торможения: раз в
+    /// <see cref="ConditionedReflexesSystem.ConditionedReflexSettings.LatentInhibitionDecayPeriodPulses"/>
+    /// пульсов каждый счётчик уменьшается вдвое, нули удаляются.
+    /// <para>
+    /// Нужен, чтобы «шум» не застревал на нижнем полу множителя навсегда: стимул, который
+    /// перестал предъявляться (а значит и накопитель не пополняется), со временем
+    /// «забывается» — как в реальном латентном торможении. Без распада однократная серия
+    /// шумовых предъявлений из infancy навсегда портила бы обучаемость стимула.
+    /// </para>
+    /// <para>
+    /// Распад считается по ЧИСЛУ прошедших периодов, а не по кратности пульса: движок может
+    /// перескочить несколько периодов разом (перемотка времени, пропуск пульсов), и тогда
+    /// счётчик обязан уменьшиться столько раз, сколько периодов реально прошло.
+    /// </para>
+    /// </summary>
+    /// <param name="currentPulse">Текущий пульс движка.</param>
+    internal void ApplyLatentInhibitionPassiveDecay(int currentPulse)
+    {
+      int period = _conditionedReflexes.Settings.LatentInhibitionDecayPeriodPulses;
+      if (period <= 0 || currentPulse <= 0)
+        return;
+
+      _lock.EnterWriteLock();
+      try
+      {
+        if (currentPulse < _lastLatentDecayPulse + period)
+          return;
+
+        int periods = (currentPulse - _lastLatentDecayPulse) / period;
+        _lastLatentDecayPulse += periods * period;
+
+        var keys = new List<LatentInhibitionKey>(_csUnreinforcedPresentations.Keys);
+        foreach (var key in keys)
+        {
+          int count;
+          if (!_csUnreinforcedPresentations.TryGetValue(key, out count))
+            continue;
+
+          for (int i = 0; i < periods && count > 0; i++)
+            count /= 2;
+
+          if (count <= 0)
+            _csUnreinforcedPresentations.Remove(key);
+          else
+            _csUnreinforcedPresentations[key] = count;
+        }
+      }
+      finally
+      {
+        _lock.ExitWriteLock();
+      }
+    }
+
+    /// <summary>
     /// Множитель скорости обучения из латентного торможения: f = max(min, 1/(1+S·N)),
-    /// где N — число неподкреплённых предъявлений CS. 1 — торможения нет.
+    /// где N — число неподкреплённых предъявлений CS в том же контексте. 1 — торможения нет.
     /// </summary>
     /// <param name="conditionedStimulus">Запись подкрепляемого CS.</param>
     /// <returns>Множитель ∈ [LatentInhibitionMinFactor..1].</returns>
@@ -385,9 +570,7 @@ namespace ISIDA.Reflexes
         return 1f;
 
       int count;
-      if (!_csUnreinforcedPresentations.TryGetValue(
-              (conditionedStimulus.StimulusImageId, conditionedStimulus.ToneId, conditionedStimulus.MoodId),
-              out count) || count <= 0)
+      if (!_csUnreinforcedPresentations.TryGetValue(MakeKey(conditionedStimulus), out count) || count <= 0)
         return 1f;
 
       float factor = 1f / (1f + strength * count);
@@ -396,13 +579,28 @@ namespace ISIDA.Reflexes
     }
 
     /// <summary>
-    /// Если окно τ после CS истекло без US — активное угасание (RW, λ=0).
+    /// Собирает ключ накопителя из записи CS (образ + модальности + контекст предъявления).
+    /// </summary>
+    /// <param name="record">Запись стимула.</param>
+    /// <returns>Ключ накопителя латентного торможения.</returns>
+    private static LatentInhibitionKey MakeKey(StimulusRecord record)
+    {
+      return new LatentInhibitionKey(
+          record.StimulusImageId, record.ToneId, record.MoodId,
+          record.BaseState, record.BehaviorStyleImageId);
+    }
+
+    /// <summary>
+    /// Если окно τ после CS истекло без US — активное угасание (RW, λ=0) и накопление
+    /// латентного торможения в контексте предъявления CS.
     /// </summary>
     internal void ProcessPendingExtinction(int currentPulse)
     {
       int imageId = 0;
       int toneId = 0;
       int moodId = 0;
+      int baseState = 0;
+      int styleImageId = 0;
       bool shouldExtinguish = false;
 
       _lock.EnterWriteLock();
@@ -418,6 +616,8 @@ namespace ISIDA.Reflexes
         imageId = _pendingCsStimulusImageId;
         toneId = _pendingCsToneId;
         moodId = _pendingCsMoodId;
+        baseState = _pendingCsBaseState;
+        styleImageId = _pendingCsStyleImageId;
         _pendingCsAwaitingUs = false;
         shouldExtinguish = true;
       }
@@ -428,7 +628,7 @@ namespace ISIDA.Reflexes
 
       if (shouldExtinguish)
       {
-        RegisterUnreinforcedPresentation(imageId, toneId, moodId);
+        RegisterUnreinforcedPresentation(imageId, toneId, moodId, baseState, styleImageId);
         _conditionedReflexes.ApplyActiveExtinctionForStimulus(imageId, toneId, moodId);
       }
     }
@@ -586,8 +786,7 @@ namespace ISIDA.Reflexes
               ShortLogChannel.Write("УР усилён: ID={0}, крепость={1:F2}",
                   existingReflex.Id, existingReflex.AssociationStrength);
             }
-            DecayLatentInhibition(
-                conditionedStimulus.StimulusImageId, conditionedStimulus.ToneId, conditionedStimulus.MoodId);
+            DecayLatentInhibition(conditionedStimulus);
             return;
           }
         }
@@ -626,8 +825,7 @@ namespace ISIDA.Reflexes
           if (suppression > 0f || latentFactor < 1f)
             _conditionedReflexes.StrengthenAssociationWithRate(
                 newReflexId, GetEffectiveLearningRate(suppression, latentFactor, order: 1));
-          DecayLatentInhibition(
-              conditionedStimulus.StimulusImageId, conditionedStimulus.ToneId, conditionedStimulus.MoodId);
+          DecayLatentInhibition(conditionedStimulus);
         }
       }
       catch (Exception ex)
@@ -854,8 +1052,7 @@ namespace ISIDA.Reflexes
             {
               _conditionedReflexes.StrengthenAssociation(existingReflex.Id);
             }
-            DecayLatentInhibition(
-                conditionedStimulus.StimulusImageId, conditionedStimulus.ToneId, conditionedStimulus.MoodId);
+            DecayLatentInhibition(conditionedStimulus);
             Logger.Info($"Усилен вторичный условный рефлекс ID={existingReflex.Id} " +
                        $"(порядок {existingReflex.Order}) от условного {parentConditionedReflex.Id}");
             ShortLogChannel.Write("УР усилён (порядок {0}): ID={1}, крепость={2:F2}",
@@ -895,8 +1092,7 @@ namespace ISIDA.Reflexes
           if (suppression > 0f || latentFactor < 1f)
             _conditionedReflexes.StrengthenAssociationWithRate(
                 newReflexId, GetEffectiveLearningRate(suppression, latentFactor, newOrder));
-          DecayLatentInhibition(
-              conditionedStimulus.StimulusImageId, conditionedStimulus.ToneId, conditionedStimulus.MoodId);
+          DecayLatentInhibition(conditionedStimulus);
         }
 
         return true;
@@ -945,12 +1141,126 @@ namespace ISIDA.Reflexes
         _pendingCsStimulusImageId = 0;
         _pendingCsToneId = 0;
         _pendingCsMoodId = 0;
+        _pendingCsBaseState = 0;
+        _pendingCsStyleImageId = 0;
 
         // Сброс истории CS текущего испытания и накопителя латентного торможения:
-        // оба живут только в памяти сервиса (не персистятся) и при сбросе движка/теста
-        // обязаны обнуляться, иначе следующий прогон стартует с чужим «знакомством со средой».
+        // история испытания живёт только в памяти и при сбросе движка/теста обязана
+        // обнуляться. Накопитель латентного торможения персистится, но сам сброс его
+        // НЕ сохраняет (иначе смена стадии/предзапуск сценария стёрли бы долговременную
+        // память симбионта о среде); файл остаётся прежним до следующего SaveLatentInhibition.
         _trialConditionedStimuli.Clear();
         _csUnreinforcedPresentations.Clear();
+        _lastLatentDecayPulse = 0;
+      }
+      finally
+      {
+        _lock.ExitWriteLock();
+      }
+    }
+
+    #endregion
+
+    #region Файловый ввод-вывод
+
+    private void EnsureDataDirectory()
+    {
+      string directory = Path.GetDirectoryName(GetLatentInhibitionFilePath());
+      if (!Directory.Exists(directory))
+        Directory.CreateDirectory(directory);
+    }
+
+    private string GetLatentInhibitionFilePath()
+    {
+      string reflexesPath = _geneticReflexes.GetGeneticReflexesFilePath();
+      string directory = Path.GetDirectoryName(reflexesPath);
+      return Path.Combine(directory, $"{LatentInhibitionFileName}.dat");
+    }
+
+    /// <summary>
+    /// Сохраняет накопители латентного торможения в файл
+    /// (<c>Data\Reflexes\LatentInhibition.dat</c>).
+    /// </summary>
+    /// <returns>Признак успеха и текст ошибки.</returns>
+    public (bool Success, string ErrorMessage) SaveLatentInhibition()
+    {
+      _lock.EnterReadLock();
+      try
+      {
+        var lines = new List<string>
+        {
+          FileHeaders.LatentInhibitionFormat,
+          FileHeaders.LatentInhibitionFields,
+          FileHeaders.LatentInhibitionContext
+        };
+
+        foreach (var kv in _csUnreinforcedPresentations
+                     .Where(x => x.Value > 0)
+                     .OrderBy(x => x.Key.Image)
+                     .ThenBy(x => x.Key.Tone)
+                     .ThenBy(x => x.Key.Mood)
+                     .ThenBy(x => x.Key.BaseState)
+                     .ThenBy(x => x.Key.StyleImage))
+        {
+          lines.Add($"{kv.Key.Image}|{kv.Key.Tone}|{kv.Key.Mood}|" +
+                    $"{kv.Key.BaseState}|{kv.Key.StyleImage}|{kv.Value}");
+        }
+
+        return FileValidator.SafeSaveFile(
+            GetLatentInhibitionFilePath(),
+            lines,
+            content => true,
+            minLinesCount: 3,
+            fileDescription: "накопителей латентного торможения");
+      }
+      catch (Exception ex)
+      {
+        return (false, ex.Message);
+      }
+      finally
+      {
+        _lock.ExitReadLock();
+      }
+    }
+
+    /// <summary>
+    /// Загружает накопители латентного торможения из файла. Отсутствующий или пустой файл
+    /// означает «торможений нет» — состояние первого запуска симбионта.
+    /// </summary>
+    public void LoadLatentInhibition()
+    {
+      string filePath = GetLatentInhibitionFilePath();
+      if (!File.Exists(filePath))
+        return;
+
+      _lock.EnterWriteLock();
+      try
+      {
+        _csUnreinforcedPresentations.Clear();
+
+        foreach (var line in File.ReadLines(filePath))
+        {
+          if (string.IsNullOrWhiteSpace(line) || line.StartsWith("#"))
+            continue;
+
+          var parts = line.Split('|');
+          if (parts.Length < 6)
+            continue;
+
+          if (!int.TryParse(parts[0], out int imageId) ||
+              !int.TryParse(parts[1], out int toneId) ||
+              !int.TryParse(parts[2], out int moodId) ||
+              !int.TryParse(parts[3], out int baseState) ||
+              !int.TryParse(parts[4], out int styleImageId) ||
+              !int.TryParse(parts[5], out int count))
+            continue;
+
+          if (imageId <= 0 || count <= 0)
+            continue;
+
+          _csUnreinforcedPresentations[new LatentInhibitionKey(
+              imageId, toneId, moodId, baseState, styleImageId)] = count;
+        }
       }
       finally
       {
@@ -971,6 +1281,11 @@ namespace ISIDA.Reflexes
 
       try
       {
+        // Сохраняем накопители латентного торможения ДО сброса истории: ResetHistory
+        // обнуляет накопитель в памяти, и порядок был бы обратным — долговременная память
+        // о среде терялась бы при каждой выгрузке движка.
+        SaveLatentInhibition();
+
         // Сброс истории под блокировкой до Dispose — иначе EnterWriteLock на уничтоженном ReaderWriterLockSlim.
         ResetHistory();
       }
