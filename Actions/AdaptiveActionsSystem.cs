@@ -264,7 +264,22 @@ namespace ISIDA.Actions
       /// Эхо-комментарий на стадии 3: действие есть (для рецепта), но диспатч в VELUM должен быть пропущен —
       /// агент лишь «комментирует» действие оператора, не выполняя его повторно.
       /// </summary>
-      AutomatizmEchoCommentary = 5
+      AutomatizmEchoCommentary = 5,
+
+      /// <summary>
+      /// Действие автоматизма, утверждённое первым уровнем осмысления (после проверки прогноза по правилам).
+      /// </summary>
+      AutomatizmLevel1 = 6,
+
+      /// <summary>
+      /// Действие автоматизма, созданного по правилу эпизодической памяти на втором уровне осмысления.
+      /// </summary>
+      AutomatizmLevel2 = 7,
+
+      /// <summary>
+      /// Действие автоматизма, выбранного циклами мышления (третий уровень).
+      /// </summary>
+      AutomatizmThinking = 8
     }
 
     private readonly Dictionary<int, AdaptiveAction> _actions = new Dictionary<int, AdaptiveAction>();

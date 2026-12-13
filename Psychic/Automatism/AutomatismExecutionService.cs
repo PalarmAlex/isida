@@ -213,13 +213,21 @@ namespace ISIDA.Psychic.Automatism
     /// <summary>
     /// Выполняет автоматизм по его ID
     /// </summary>
-    private (bool Success, string ErrorMessage) ExecuteAutomatizm(int automatizmId, bool echoCommentary = false)
+    /// <remarks>
+    /// Предусловия исполнения (сон, деградация среды, полезность, наличие образа и его содержимого)
+    /// проверяются один раз в <see cref="AutomatizmExecutionGate"/> на входе
+    /// <see cref="PsychicSystem.ExecuteAutomatizm(Automatizm, bool)"/>. Здесь остаются только те
+    /// проверки, которые относятся к самому исполнению (зависимости сервиса и разрешение действия
+    /// по ID в системе), чтобы не дублировать классификацию причин отказа.
+    /// </remarks>
+    /// <param name="automatizmId">ID автоматизма.</param>
+    /// <param name="echoCommentary">Признак эхо-комментария стадии 3.</param>
+    /// <param name="level">Уровень, породивший действие (0 — штатный, 1–3 — осмысление/мышление).</param>
+    /// <returns>Успех исполнения и сообщение об ошибке.</returns>
+    private (bool Success, string ErrorMessage) ExecuteAutomatizm(int automatizmId, bool echoCommentary = false, int level = 0)
     {
       try
       {
-        if (AppGlobalState.HostEnvironmentDegraded)
-          return (false, "Исполнение подавлено: внешняя среда хоста в режиме деградации");
-
         if (!AreDependenciesSet)
           return (false, "Зависимости AutomatismExecutionService не установлены. Вызовите InitializeWithDependencies()");
 
@@ -227,9 +235,6 @@ namespace ISIDA.Psychic.Automatism
 
         if (automatizm == null)
           return (false, $"Автоматизм с ID {automatizmId} не найден");
-
-        if (automatizm.Usefulness < 0)
-          return (false, $"Автоматизм {automatizmId} имеет отрицательную полезность и не может быть выполнен");
 
         var actionsImage = _actionsImagesSystem.GetActionsImage(automatizm.ActionsImageID);
         if (actionsImage == null)
@@ -251,9 +256,7 @@ namespace ISIDA.Psychic.Automatism
           actionIds.Add(_adaptiveActionsSystem.DefaultAdaptiveActionId);
         }
 
-        var activationSource = isVerbalResponse
-          ? ActionActivationSource.AutomatizmVerbalResponse
-          : ActionActivationSource.Automatizm;
+        var activationSource = AutomatizmExecutionGate.ResolveActivationSource(level, isVerbalResponse);
 
         // Эхо-комментарий стадии 3: действие присутствует (для рецепта), но VELUM не должен его диспатчить —
         // источник помечается специально, RecipeDispatcher пропускает выполнение рецепта. Фраза-комментарий
@@ -275,14 +278,18 @@ namespace ISIDA.Psychic.Automatism
     /// Момент отложенного старта цепочки привязывается к <see cref="GlobalTimer.GlobalPulsCount"/> (а не к устаревшему
     /// <c>PulseCount</c> психики), т.к. сценарий может вызвать активацию до <c>ProcessPsychicPulse</c> на том же пульсе.
     /// </summary>
-    public (bool Success, string ErrorMessage, bool ChainActivated) ExecuteAutomatizmWithChains(int automatizmId, bool echoCommentary = false)
+    /// <param name="automatizmId">ID автоматизма.</param>
+    /// <param name="echoCommentary">Признак эхо-комментария стадии 3.</param>
+    /// <param name="level">Уровень, породивший действие (0 — штатный, 1–3 — осмысление/мышление).</param>
+    /// <returns>Успех исполнения, сообщение и признак запущенной цепочки.</returns>
+    public (bool Success, string ErrorMessage, bool ChainActivated) ExecuteAutomatizmWithChains(int automatizmId, bool echoCommentary = false, int level = 0)
     {
       int chainSchedulePulse = GlobalTimer.GlobalPulsCount;
 
       StopCurrentAutomatizmChain(chainSchedulePulse);
       _pendingChainActivation = null;
 
-      var result = ExecuteAutomatizm(automatizmId, echoCommentary);
+      var result = ExecuteAutomatizm(automatizmId, echoCommentary, level);
 
       if (!result.Success)
         return (false, result.ErrorMessage, false);
@@ -330,9 +337,6 @@ namespace ISIDA.Psychic.Automatism
 
       if (!AreDependenciesSet)
         return (false, "Зависимости AutomatismExecutionService не установлены. Вызовите InitializeWithDependencies()");
-
-      if (AppGlobalState.HostEnvironmentDegraded)
-        return (false, "Исполнение подавлено: внешняя среда хоста в режиме деградации");
 
       var results = new List<string>();
       var successfulActions = new List<int>();

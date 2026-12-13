@@ -276,6 +276,7 @@ namespace ISIDA.Psychic.Automatism
         throw new InvalidOperationException("Автоматизмы доступны только начиная со стадии 2");
 
       int usefulness = AutomatizmConsolidationService.GetInitialUsefulness(role, evolutionStage);
+      int count = AutomatizmConsolidationService.GetInitialCount(role, evolutionStage);
 
       if (actionsImageId == 0)
         return (0, null);
@@ -319,7 +320,7 @@ namespace ISIDA.Psychic.Automatism
           Energy = 5,
           Usefulness = usefulness,
           Belief = 0,
-          Count = 0
+          Count = count
         };
 
         _automatizmsById[id] = automatizm;

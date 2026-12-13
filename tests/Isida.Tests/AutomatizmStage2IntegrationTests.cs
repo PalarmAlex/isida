@@ -151,6 +151,27 @@ namespace Isida.Tests
     }
 
     [Fact]
+    public void CreateNewAutomatizm_Stage2_DefaultRole_ReliabilityIsFilled()
+    {
+      // Запас надёжности обязан стартовать заполненным: иначе стадийный шаг не участвует
+      // в пассивации и автоматизм выбывает после двух негативов (случай 52).
+      var (id, automatizm) = NewAutomatizm();
+
+      Assert.True(id > 0);
+      Assert.Equal(AutomatizmConsolidationService.GetMaxCount(2), automatizm.Count);
+    }
+
+    [Fact]
+    public void CreateNewAutomatizm_EchoRole_ReliabilityIsZero()
+    {
+      var (id, automatizm) = NewAutomatizm(
+          role: AutomatizmConsolidationService.AutomatizmCreationRole.Echo);
+
+      Assert.True(id > 0);
+      Assert.Equal(0, automatizm.Count);
+    }
+
+    [Fact]
     public void CreateNewAutomatizm_ZeroActionsImage_ReturnsEmpty()
     {
       var (id, automatizm) = Autom.CreateNewAutomatizm(

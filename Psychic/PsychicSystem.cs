@@ -476,12 +476,8 @@ namespace ISIDA.Psychic
 
       if (mirrorAutomatizmToExecute > 0)
       {
-        if (AgentSleepOrchestrator.IsInitialized && AgentSleepOrchestrator.Instance.SuppressExternalMotor)
-        {
-          Logger.Info($"Отложенный зеркальный автоматизм id={mirrorAutomatizmToExecute} пропущен: сон (подавление моторики).");
-        }
-        else
-        {
+        // Подавление моторики во сне проверяет ExecuteAutomatizm через AutomatizmExecutionGate —
+        // дублировать его здесь нельзя, иначе причина отказа живёт в двух местах.
         var mirrorAutomatizm = _automatizmSystem.GetAutomatizmById(mirrorAutomatizmToExecute);
         if (mirrorAutomatizm != null)
         {
@@ -510,7 +506,6 @@ namespace ISIDA.Psychic
 
           ExecuteAutomatizm(mirrorAutomatizm);
         }
-        }
       }
 
       if (thinkingDecisionToExecute != null)
@@ -523,19 +518,14 @@ namespace ISIDA.Psychic
     {
       if (decision == null) return;
 
-      if (AgentSleepOrchestrator.IsInitialized && AgentSleepOrchestrator.Instance.SuppressExternalMotor)
-      {
-        Logger.Info("Решение цикла мышления не исполнено моторно: сон (подавление внешних действий).");
-        return;
-      }
-
       // 1) Готовый автоматизм
       if (decision.AutomatizmToExecute != null)
       {
         var note = string.IsNullOrEmpty(decision.DebugNote) ? "" : $", примечание: {decision.DebugNote}";
         Logger.Info(
             $"Решение цикла мышления: цикл id={decision.CycleId}{note}; выполнить автоматизм id={decision.AutomatizmToExecute.ID}, образ действий={decision.AutomatizmToExecute.ActionsImageID} (после УМ1/УМ2: циклы — отдельный механизм, см. «Цикл М» в отчёте)");
-        var ok = ExecuteAutomatizm(decision.AutomatizmToExecute);
+        // Уровень 3 — решение цикла мышления; сон проверяет гейт внутри ExecuteAutomatizm.
+        var ok = ExecuteAutomatizm(decision.AutomatizmToExecute, false, 3);
         if (ok && decision.CycleId > 0 && _thinkingCyclesSystem != null && decision.AutomatizmToExecute.ID > 0)
           _thinkingCyclesSystem.NotifySolutionExecutedAfterDispatch(decision.CycleId, decision.AutomatizmToExecute.ID, PulseCount);
         if (ok && _informationEnvironmentSystem != null)
@@ -566,7 +556,7 @@ namespace ISIDA.Psychic
           var atmz = newId > 0 ? _automatizmSystem.GetAutomatizmById(newId) : null;
           if (atmz != null)
           {
-            var ok = ExecuteAutomatizm(atmz);
+            var ok = ExecuteAutomatizm(atmz, false, 3);
             if (ok && decision.CycleId > 0 && newId > 0 && _thinkingCyclesSystem != null)
               _thinkingCyclesSystem.NotifySolutionExecutedAfterDispatch(decision.CycleId, newId, PulseCount);
             if (ok)
@@ -940,7 +930,7 @@ namespace ISIDA.Psychic
           else
           {
             // Стадия >= 4: уровни 1–2, при провале — циклы мышления; ориентировочный рефлекс только на стадиях < 4.
-            (bool problemSolved, Automatizm toExecute) = TryProcessThinkingLevels(automatizmNodeId, actionsImageId);
+            (bool problemSolved, Automatizm toExecute, int solvedLevel) = TryProcessThinkingLevels(automatizmNodeId, actionsImageId);
 
             if (problemSolved && toExecute != null)
             {
@@ -951,7 +941,7 @@ namespace ISIDA.Psychic
               }
               AppGlobalState.CurStimulusImageId = actionsImageId;
               RefreshExtremImportanceForCurrentStimulus(actionsImageId);
-              return ExecuteAutomatizm(toExecute);
+              return ExecuteAutomatizm(toExecute, false, solvedLevel);
             }
 
             // 3-й уровень: циклы мышления (только стадия 4+). Быстрый старт после провала уровня 2.
@@ -1221,13 +1211,13 @@ namespace ISIDA.Psychic
     /// <summary>
     /// Оркестратор уровней осмысления: уровень 1 (штатный автоматизм) → уровень 2 (правила) → при неуспехе заглушка для циклов.
     /// </summary>
-    /// <returns>(problemSolved, automatizm для выполнения или null)</returns>
-    private (bool problemSolved, Automatizm toExecute) TryProcessThinkingLevels(
+    /// <returns>Признак решения, автоматизм для выполнения (или null) и номер уровня, принявшего решение (0 — не решено).</returns>
+    private (bool problemSolved, Automatizm toExecute, int level) TryProcessThinkingLevels(
       int automatizmNodeId,
       int actionsImageId)
     {
       if (_informationEnvironmentSystem == null)
-        return (false, null);
+        return (false, null, 0);
 
       var infoEnv = _informationEnvironmentSystem.CurrentInformationEnvironment;
       infoEnv.UnresolvedAtThinkingLevel2 = false;
@@ -1239,27 +1229,35 @@ namespace ISIDA.Psychic
       if (resolved && toExecute != null)
       {
         AppGlobalState.UpdateThinkingLevelInfo(1, true);
-        return (true, toExecute);
+        return (true, toExecute, 1);
       }
 
       (bool resolved2, Automatizm toExecute2) = ProcessLevel2(automatizmNodeId, actionsImageId);
       if (resolved2 && toExecute2 != null)
       {
         AppGlobalState.UpdateThinkingLevelInfo(2, true);
-        return (true, toExecute2);
+        return (true, toExecute2, 2);
       }
 
       AppGlobalState.UpdateThinkingLevelInfo(2, false);
-      return (false, null);
+      return (false, null, 0);
     }
 
     /// <summary>
-    /// Первый уровень осмысления: решение только за счёт штатного/текущего автоматизма (без правил).
+    /// Первый уровень осмысления: решение за счёт штатного автоматизма с проверкой прогноза по эпизодике.
     /// </summary>
+    /// <param name="automatizmNodeId">Узел дерева автоматизмов, на котором ищется штатный.</param>
+    /// <param name="stimulusActionsImageId">Образ действий стимула (0 — стимула нет, прогноз невозможен).</param>
+    /// <returns>Признак решения и автоматизм для выполнения (или null).</returns>
     /// <remarks>
-    /// При <see cref="InformationEnvironmentSystem.InformationEnvironment.VeryActualSituation"/> и не-<see cref="InformationEnvironmentSystem.InformationEnvironment.Danger"/>:
-    /// по прямым правилам эпизодической памяти оценивается пара «образ стимула <paramref name="stimulusActionsImageId"/> → планируемый ответ штатного»
-    /// (<see cref="Automatizm.ActionsImageID"/>). При уверенном негативном прогнозе штатный автоматизм не утверждается — переход на уровень 2.
+    /// Арбитраж включается всегда, когда нет <see cref="InformationEnvironmentSystem.InformationEnvironment.Danger"/>:
+    /// раньше прогноз считался только при <c>VeryActualSituation</c>, поэтому в обычном диалоге штатный
+    /// исполнялся без проверки — именно этот режим и доминирует. <c>VeryActualSituation</c> больше не влияет
+    /// на факт расчёта, но остаётся усилителем при понижении надёжности.
+    /// <para>
+    /// Исходы: уверенный негатив — не исполняем, понижаем надёжность и уходим на уровень 2; уверенный
+    /// позитив — исполняем; прогноза нет — исполняем, но помечаем «нужно осмысление» (наблюдение).
+    /// </para>
     /// </remarks>
     private (bool resolved, Automatizm toExecute) ProcessLevel1(int automatizmNodeId, int stimulusActionsImageId)
     {
@@ -1281,21 +1279,64 @@ namespace ISIDA.Psychic
       if (env.Danger)
         return (true, staff);
 
-      if (env.VeryActualSituation && !env.Danger)
-      {
-        if (_episodicMemorySystem != null && staff.ActionsImageID > 0 && stimulusActionsImageId > 0)
-        {
-          var (acc, eff) = EpisodicMemorySearch.GetAutomatizmActionPrognosis(
-            _episodicMemorySystem,
-            stimulusActionsImageId,
-            staff.ActionsImageID);
+      var (acc, eff) = TryGetStaffPrognosis(staff, stimulusActionsImageId);
+      var verdict = AutomatizmLevel1Arbitration.Decide(acc, eff);
 
-          if (acc > 0 && eff < 0)
-            return (false, null);
-        }
+      if (verdict == AutomatizmLevel1Verdict.DeferToLevel2)
+      {
+        // Негативный прогноз — сомнение в штатном. Понижаем надёжность по стадийному правилу
+        // (автоматизм не теряет штатность от любого негатива, см. AutomatizmConsolidationService)
+        // и передаём проблему на уровень 2.
+        bool passivated = AutomatizmConsolidationService.TryPassivate(
+            staff, eff, AppGlobalState.EvolutionStage);
+
+        Logger.Info(
+            $"[ThinkingL1] узел={automatizmNodeId}, стимул={stimulusActionsImageId}: негативный прогноз (accuracy={acc}, effect={eff}), " +
+            $"стадия={AppGlobalState.EvolutionStage}, пассивирован={passivated}.");
+        ShortLogChannel.WriteBlock("МЫШЛЕНИЕ L1 (прогноз):",
+            $"Негативный прогноз: accuracy={acc}, effect={eff}" +
+            (env.VeryActualSituation ? ", очень актуальная ситуация" : string.Empty) +
+            (passivated ? ", автоматизм пассивирован" : ", надёжность понижена"));
+
+        env.NeedThinkingAboutAutomatizm = true;
+        return (false, null);
       }
 
+      if (verdict == AutomatizmLevel1Verdict.ExecuteWithConfidence)
+      {
+        Logger.Info(
+            $"[ThinkingL1] узел={automatizmNodeId}, стимул={stimulusActionsImageId}: положительный прогноз (accuracy={acc}, effect={eff}).");
+        ShortLogChannel.WriteBlock("МЫШЛЕНИЕ L1 (прогноз):",
+            $"Положительный прогноз: accuracy={acc}, effect={eff}");
+        return (true, staff);
+      }
+
+      // Прогноза нет (нет правил или стадия ниже порога эпизодики): исполняем.
+      // Флаг NeedThinkingAboutAutomatizm здесь НЕ ставится: это не «наблюдение», а рабочий триггер
+      // циклов мышления (ThinkingCyclesSystem выходит из idle по нему) — в обычном диалоге без
+      // эпизодических правил он запускал бы перебор инфо-функций на каждом стимуле.
+      Logger.Info(
+          $"[ThinkingL1] узел={automatizmNodeId}, стимул={stimulusActionsImageId}: прогноза нет (нет прямых правил) — исполняем без проверки.");
       return (true, staff);
+    }
+
+    /// <summary>
+    /// Прогноз исхода выполнения штатного автоматизма по прямым правилам эпизодической памяти.
+    /// </summary>
+    /// <param name="staff">Штатный автоматизм, который планируется исполнить.</param>
+    /// <param name="stimulusActionsImageId">Образ действий стимула.</param>
+    /// <returns>accuracy (0 — данных нет) и суммарный эффект прогноза.</returns>
+    private (int accuracy, int effect) TryGetStaffPrognosis(Automatizm staff, int stimulusActionsImageId)
+    {
+      if (_episodicMemorySystem == null || staff == null)
+        return (0, 0);
+      if (staff.ActionsImageID <= 0 || stimulusActionsImageId <= 0)
+        return (0, 0);
+
+      return EpisodicMemorySearch.GetAutomatizmActionPrognosis(
+          _episodicMemorySystem,
+          stimulusActionsImageId,
+          staff.ActionsImageID);
     }
 
     /// <summary>
@@ -1624,33 +1665,35 @@ namespace ISIDA.Psychic
     /// </summary>
     private bool ExecuteAutomatizm(Automatizm automatizm, bool echoCommentary = false)
     {
-      if (automatizm == null)
-        return false;
+      return ExecuteAutomatizm(automatizm, echoCommentary, 0);
+    }
 
-      if (AgentSleepOrchestrator.IsInitialized && AgentSleepOrchestrator.Instance.SuppressExternalMotor)
-      {
-        Logger.Info($"Автоматизм ID={automatizm.ID} не выполнен: сон (подавление моторики).");
-        ShortLogChannel.Write("Автоматизм {0} заблокирован: сон", automatizm.ID);
-        return false;
-      }
+    /// <summary>
+    /// Выполнение автоматизма с указанием уровня осмысления, породившего действие.
+    /// </summary>
+    /// <param name="automatizm">Автоматизм к исполнению (может быть null).</param>
+    /// <param name="echoCommentary">Признак эхо-комментария стадии 3 (действие не диспатчится в среду).</param>
+    /// <param name="level">Уровень: 0 — штатный, 1 — уровень 1, 2 — уровень 2, 3 — циклы мышления.</param>
+    /// <returns>true, если действие принято и передано на исполнение.</returns>
+    private bool ExecuteAutomatizm(Automatizm automatizm, bool echoCommentary, int level)
+    {
+      bool suppressMotor = AgentSleepOrchestrator.IsInitialized
+          && AgentSleepOrchestrator.Instance.SuppressExternalMotor;
+      var context = AutomatizmExecutionContext.Create(level, echoCommentary, suppressMotor);
+      string blockDetail;
+      var reason = AutomatizmExecutionGate.CanAutoExecute(automatizm, context, _actionsImagesSystem, out blockDetail);
 
-      if (AppGlobalState.HostEnvironmentDegraded)
+      if (reason != AutomatizmBlockReason.None)
       {
-        Logger.Info($"Автоматизм ID={automatizm.ID} не выполнен: внешняя среда хоста в режиме деградации.");
-        ShortLogChannel.Write("Автоматизм {0} заблокирован: деградация среды", automatizm.ID);
+        int automatizmId = automatizm != null ? automatizm.ID : 0;
+        Logger.Info($"Автоматизм ID={automatizmId} не выполнен: {reason} ({blockDetail}).");
+        ShortLogChannel.Write("Автоматизм {0} заблокирован: {1} — {2}", automatizmId, reason, blockDetail);
         return false;
       }
 
       if (_automatismExecutionService == null)
       {
         Logger.Warning("Сервис выполнения автоматизмов не установлен");
-        return false;
-      }
-
-      if (automatizm.Usefulness < 0)
-      {
-        Logger.Warning($"Автоматизм ID={automatizm.ID} заблокирован, отрицательная полезность");
-        ShortLogChannel.Write("Автоматизм {0} заблокирован: полезность {1}", automatizm.ID, automatizm.Usefulness);
         return false;
       }
 
@@ -1666,7 +1709,7 @@ namespace ISIDA.Psychic
             automatizm.BranchID,
             automatizm.ActionsImageID);
 
-        var result = _automatismExecutionService.ExecuteAutomatizmWithChains(automatizm.ID, echoCommentary);
+        var result = _automatismExecutionService.ExecuteAutomatizmWithChains(automatizm.ID, echoCommentary, level);
 
         if (result.Success)
         {

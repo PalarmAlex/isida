@@ -1166,13 +1166,38 @@ namespace ISIDA.Psychic
         if (automatizm != null)
         {
           int before = automatizm.Usefulness;
-          automatizm.Usefulness += assessment;
-          automatizm.Usefulness = AddUtils.Clamp(automatizm.Usefulness, -10, 10);
+          int countBefore = automatizm.Count;
+          int stage = AppGlobalState.EvolutionStage;
+          int step = AutomatizmConsolidationService.GetReliabilityStep(stage);
+          bool passivated;
+
+          if (assessment < 0)
+          {
+            // Негатив проходит через стадийный порог: один плохой отклик больше не снимает
+            // штатность автоматизма с Usefulness = 0 — до −1 нужно исчерпать уверенность.
+            passivated = AutomatizmConsolidationService.TryPassivate(automatizm, assessment, stage);
+          }
+          else
+          {
+            // Положительный отклик оставлен линейным по полезности: шаг стадии (5 на стадии 2)
+            // превращал бы одно «молодец» в прыжок к границе шкалы. Инерция нужна там, где
+            // решение отбрасывается, а не там, где подтверждается. Надёжность (Count) при этом
+            // растёт по стадийному шагу — это и есть «число использований с подтверждением».
+            automatizm.Usefulness += assessment;
+            automatizm.Usefulness = AddUtils.Clamp(automatizm.Usefulness, -10, 10);
+            automatizm.Count = Math.Min(
+                automatizm.Count + step,
+                AutomatizmConsolidationService.GetMaxCount(stage));
+            passivated = false;
+          }
+
           // Факт оценки пишем всегда: при дельте 0 или у границы шкалы строки «полезность X → X» нет,
           // и по короткому логу нельзя понять, оценивался автоматизм или нет (эвристика E43).
-          ShortLogChannel.Write("Автоматизм {0}: полезность {1} → {2} (дельта {3}{4})",
+          ShortLogChannel.Write("Автоматизм {0}: полезность {1} → {2} (дельта {3}, count {4} → {5}, шаг {6}, стадия {7}{8}{9})",
               automatizmId, before, automatizm.Usefulness, assessment,
-              before == automatizm.Usefulness ? ", без изменения" : string.Empty);
+              countBefore, automatizm.Count, step, stage,
+              before == automatizm.Usefulness ? ", без изменения" : string.Empty,
+              passivated ? ", пассивирован" : string.Empty);
           _automatizmSystem.AfterAutomatizmUsefulnessUpdated(automatizmId);
         }
       }

@@ -124,6 +124,8 @@
     <Compile Include="Scenarios\ScenarioPulseSchedule.cs" />
     <Compile Include="Psychic\Automatism\ActionsImagesSystem.cs" />
     <Compile Include="Psychic\Automatism\AutomatismExecutionService.cs" />
+    <Compile Include="Psychic\Automatism\AutomatizmExecutionGate.cs" />
+    <Compile Include="Psychic\Automatism\AutomatizmLevel1Arbitration.cs" />
     <Compile Include="Psychic\Automatism\AutomatismResultTracker.cs" />
     <Compile Include="Psychic\Automatism\AutomatizmChainsSystem.cs" />
     <Compile Include="Psychic\Automatism\AutomatizmFileLoader.cs" />
