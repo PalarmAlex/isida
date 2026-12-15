@@ -35,6 +35,19 @@
       <HintPath>..\..\bin\Debug\isida.dll</HintPath>
       <Private>true</Private>
     </Reference>
+    <!-- JSON-парсер для валидатора статического лога CadOps (та же версия, что у движка). -->
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>..\..\packages\Newtonsoft.Json.13.0.3\lib\net45\Newtonsoft.Json.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Статический тестовый лог CadOps (Этап 0 ТЗ velum_tz_cadops_replay.md):
+       копируется в выходной каталог, чтобы тест-валидатор читал его из BaseDirectory. -->
+  <ItemGroup>
+    <Content Include="..\CadFixtures\cad_session_static.jsonl" Link="CadFixtures\cad_session_static.jsonl">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

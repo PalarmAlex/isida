@@ -25,6 +25,21 @@ namespace ISIDA.Sensors
         atomicTokens: true,
         filterGarbageWords: false);
 
+    /// <summary>Cad-канал: атомарные токены операций CAD (CadOpWords.dat / CadOpPhrases.dat и первичники).</summary>
+    /// <remarks>
+    /// Имена префикса <c>CadOp</c>, а не <c>Cad</c>: в VerbalSensorChannel.ResolveTreeFileBaseName
+    /// имена "CadWords"/"CadPhrases"/"CadPhrasesText" захардкожены как legacy-fallback для любого
+    /// канала; префикс <c>Cad</c> привёл бы к перекрёстному загрязнению деревьев.
+    /// </remarks>
+    public static readonly SensorChannelOptions CadOps = new SensorChannelOptions(
+        wordsTreeName: "CadOpWords",
+        phrasesTreeName: "CadOpPhrases",
+        wordSandboxName: "CadOpWords",
+        phraseSandboxName: "CadOpPhrases",
+        phraseTextSandboxName: "CadOpPhrasesText",
+        atomicTokens: true,
+        filterGarbageWords: false);
+
     private SensorChannelOptions(
         string wordsTreeName,
         string phrasesTreeName,

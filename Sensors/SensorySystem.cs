@@ -2,6 +2,7 @@
 using ISIDA.Gomeostas;
 using ISIDA.Reflexes;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 
@@ -43,6 +44,11 @@ namespace ISIDA.Sensors
     /// Имя файла с первичными командами по умолчанию
     /// </summary>
     public const string DefaultCommandPrimariesFileName = "DefaultCommandPrimaries";
+
+    /// <summary>
+    /// Имя файла с первичными токенами Cad-канала по умолчанию (CAD-операции)
+    /// </summary>
+    public const string DefaultCadPrimariesFileName = "DefaultCadPrimaries";
 
     /// <summary>
     /// Имя директории вербального канала
@@ -117,6 +123,37 @@ namespace ISIDA.Sensors
       {
         if (CommandChannel != null)
           CommandChannel.RecognitionThreshold = value;
+      }
+    }
+
+    /// <summary>
+    /// Cad-канал: атомарные токены операций CAD (CadOpWords.dat / CadOpPhrases.dat и первичники).
+    /// </summary>
+    public VerbalSensorChannel CadOpsChannel { get; private set; }
+
+    /// <summary>
+    /// Устанавливает или получает авторитарный режим Cad-канала
+    /// </summary>
+    public bool CadOpsAuthoritativeMode
+    {
+      get => CadOpsChannel?.AuthoritativeMode ?? false;
+      set
+      {
+        if (CadOpsChannel != null)
+          CadOpsChannel.AuthoritativeMode = value;
+      }
+    }
+
+    /// <summary>
+    /// Устанавливает или получает порог подтверждения для Cad-канала
+    /// </summary>
+    public int CadOpsRecognitionThreshold
+    {
+      get => CadOpsChannel?.RecognitionThreshold ?? 0;
+      set
+      {
+        if (CadOpsChannel != null)
+          CadOpsChannel.RecognitionThreshold = value;
       }
     }
 
@@ -195,6 +232,18 @@ namespace ISIDA.Sensors
             commandPrimariesPath,
             SensorChannelOptions.Command);
 
+        // Cad-канал: атомарные токены операций CAD. Файл первичников создаётся со стартовым
+        // словарём, если отсутствует (иначе AtomicTokens-канал молча ничего не воспринимает).
+        var cadPrimariesPath = Path.Combine(_sensorsFolderPath,
+            $"{DefaultCadPrimariesFileName}.tmp");
+        EnsureCadPrimariesFile(cadPrimariesPath);
+
+        CadOpsChannel = new VerbalSensorChannel(
+            _gomeostas,
+            _sensorsFolderPath,
+            cadPrimariesPath,
+            SensorChannelOptions.CadOps);
+
         SubscribeToEvents();
       }
       catch (Exception ex)
@@ -210,33 +259,105 @@ namespace ISIDA.Sensors
         Directory.CreateDirectory(_sensorsFolderPath);
     }
 
+    /// <summary>
+    /// Стартовый словарь токенов CadOps (контракт с Velum, см. ТЗ §2.2/§3.4).
+    /// Токены ограничены символами [a-z.] и не содержат '|' (разделитель формата .dat).
+    /// </summary>
+    private static readonly string[] CadOpsPrimaryTokens =
+    {
+      "cad.sketch.create",
+      "cad.feature.extrude",
+      "cad.feature.cut",
+      "cad.plane.front",
+      "cad.plane.top",
+      "cad.plane.right",
+      "cad.dir.normal",
+      "cad.dir.opposite"
+    };
+
+    /// <summary>
+    /// Создаёт файл первичников Cad-канала со стартовым словарём токенов, если он отсутствует.
+    /// Формат строки: <c>токен|#|ID</c> (ID — порядковый номер в словаре, начиная с 1).
+    /// </summary>
+    /// <param name="filePath">Полный путь к файлу первичников.</param>
+    private static void EnsureCadPrimariesFile(string filePath)
+    {
+      if (File.Exists(filePath))
+        return;
+
+      var directory = Path.GetDirectoryName(filePath);
+      if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+        Directory.CreateDirectory(directory);
+
+      var lines = new List<string>(CadOpsPrimaryTokens.Length + 1)
+      {
+        "# Формат: Токен|#|ID (атомарные первичники CadOps)"
+      };
+      for (int i = 0; i < CadOpsPrimaryTokens.Length; i++)
+        lines.Add($"{CadOpsPrimaryTokens[i]}|#|{i + 1}");
+
+      File.WriteAllLines(filePath, lines);
+    }
+
     private void SubscribeToEvents()
     {
       if (VerbalChannel != null)
-        VerbalChannel.AllPhrasesCleared += OnAllPhrasesCleared;
+        VerbalChannel.AllPhrasesCleared += OnVerbalPhrasesCleared;
       if (CommandChannel != null)
-        CommandChannel.AllPhrasesCleared += OnAllPhrasesCleared;
+        CommandChannel.AllPhrasesCleared += OnCommandPhrasesCleared;
+      if (CadOpsChannel != null)
+        CadOpsChannel.AllPhrasesCleared += OnCadOpsPhrasesCleared;
     }
 
     private void UnsubscribeFromEvents()
     {
       if (VerbalChannel != null)
-        VerbalChannel.AllPhrasesCleared -= OnAllPhrasesCleared;
+        VerbalChannel.AllPhrasesCleared -= OnVerbalPhrasesCleared;
       if (CommandChannel != null)
-        CommandChannel.AllPhrasesCleared -= OnAllPhrasesCleared;
+        CommandChannel.AllPhrasesCleared -= OnCommandPhrasesCleared;
+      if (CadOpsChannel != null)
+        CadOpsChannel.AllPhrasesCleared -= OnCadOpsPhrasesCleared;
     }
 
-    private void OnAllPhrasesCleared()
+    /// <summary>
+    /// Очистка вербального канала: стирает образы стимула (PhraseIdList) всех каналов.
+    /// Отдельный обработчик на канал — очистка одного канала не задевает образы других (§2.3).
+    /// </summary>
+    private void OnVerbalPhrasesCleared()
     {
       try
       {
         _perceptionImagesSystem?.ClearAllPhraseIds();
+      }
+      catch (Exception ex)
+      {
+        Logger.Error(ex.Message);
+      }
+    }
+
+    /// <summary>
+    /// Очистка командного канала: стирает списки паттернов команды (CommandPatternIdList).
+    /// </summary>
+    private void OnCommandPhrasesCleared()
+    {
+      try
+      {
         _perceptionImagesSystem?.ClearAllCommandPatternIds();
       }
       catch (Exception ex)
       {
         Logger.Error(ex.Message);
       }
+    }
+
+    /// <summary>
+    /// Очистка Cad-канала: no-op в MVP. CAD-поток не подключается к образам восприятия
+    /// (паттерны живут в дереве CadOpPhrases и provenance-реестре Velum), поэтому побочных
+    /// эффектов у очистки нет. Сигнатура и место под будущий метод сохранены.
+    /// </summary>
+    private void OnCadOpsPhrasesCleared()
+    {
+      // Намеренно пусто: CAD-паттерны не являются модальностью стимула (§2.3 ТЗ).
     }
 
     #endregion
@@ -254,6 +375,7 @@ namespace ISIDA.Sensors
         UnsubscribeFromEvents();
         VerbalChannel?.Dispose();
         CommandChannel?.Dispose();
+        CadOpsChannel?.Dispose();
       }
       finally
       {

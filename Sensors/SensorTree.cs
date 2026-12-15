@@ -289,6 +289,9 @@ namespace ISIDA.Sensors
           return;
 
         var nodeData = new Dictionary<TNodeId, (TElement element, TNodeId parentId)>();
+        // Явный флаг endpoint в строке: element|e (внутри parts[1], см. формат строки).
+        // Старые файлы без флага восстанавливают endpoint'ы fallback-правилом по листьям.
+        var endpointIds = new HashSet<TNodeId>();
 
         foreach (var line in File.ReadLines(path))
         {
@@ -304,9 +307,15 @@ namespace ISIDA.Sensors
           {
             var id = (TNodeId)Convert.ChangeType(idParts[0], typeof(TNodeId));
             var parentId = (TNodeId)Convert.ChangeType(idParts[1], typeof(TNodeId));
-            var element = (TElement)Convert.ChangeType(parts[1], typeof(TElement));
+
+            // parts[1] = element или element|e. Элемент не должен содержать '|'
+            // (контракт формата: токены CadOps — [a-z.], int/char его не содержат).
+            var elementParts = parts[1].Split('|');
+            var element = (TElement)Convert.ChangeType(elementParts[0], typeof(TElement));
 
             nodeData[id] = (element, parentId);
+            if (elementParts.Length > 1 && elementParts[1] == "e")
+              endpointIds.Add(id);
 
             if (Comparer<TNodeId>.Default.Compare(id, _lastNodeId) > 0)
               _lastNodeId = id;
@@ -340,7 +349,11 @@ namespace ISIDA.Sensors
 
         foreach (var node in _nodes.Values)
         {
-          if (node.Children.Count == 0 && !EqualityComparer<TNodeId>.Default.Equals(node.Id, default(TNodeId)))
+          if (EqualityComparer<TNodeId>.Default.Equals(node.Id, default(TNodeId)))
+            continue;
+
+          // Endpoint по явному флагу файла; для старых строк без флага — fallback по листьям.
+          if (endpointIds.Contains(node.Id) || node.Children.Count == 0)
             _branches[node.Id] = new List<TreeNode<TElement>> { node };
         }
       }
@@ -369,7 +382,11 @@ namespace ISIDA.Sensors
           if (node.Parent == null && !EqualityComparer<TNodeId>.Default.Equals(node.Id, default(TNodeId)))
             continue;
 
+          // Флаг endpoint в части element: element|e для узлов, зарегистрированных в _branches.
+          // Без флага промежуточный endpoint терялся бы при Load (восстановление только по листьям).
           var line = $"{node.Id}|{node.ParentID}|#|{node.Element}";
+          if (_branches.ContainsKey(node.Id))
+            line += "|e";
           lines.Add(line);
         }
 
