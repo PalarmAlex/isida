@@ -469,7 +469,8 @@ namespace ISIDA.Psychic.Automatism
     int moodId,
     int visualColorId,
     bool checkUnicum,
-    Dictionary<string, string> @params = null)
+    Dictionary<string, string> @params = null,
+    bool allowEmptyLists = false)
     {
       if (!AgentVisualColor.IsValidCode(visualColorId))
         visualColorId = AgentVisualColor.White;
@@ -477,7 +478,7 @@ namespace ISIDA.Psychic.Automatism
       bool hasAct = actIdList != null && actIdList.Count > 0;
       bool hasPhrase = phraseIdList != null && phraseIdList.Count > 0 && !_isUnrecognizedPhraseFromAtmtzmTreeActivation;
       bool hasCommand = commandPatternIdList != null && commandPatternIdList.Count > 0;
-      if (!hasAct && !hasPhrase && !hasCommand)
+      if (!allowEmptyLists && !hasAct && !hasPhrase && !hasCommand)
         return (0, null);
 
       if (checkUnicum)
@@ -567,6 +568,100 @@ namespace ISIDA.Psychic.Automatism
         try
         {
           return CreateActionsImageCore(0, kind, actIdList, phraseIdList, commandPatternIdList, toneId, moodId, visualColorId, false);
+        }
+        finally
+        {
+          _lock.ExitWriteLock();
+        }
+      }
+      finally
+      {
+        _lock.ExitUpgradeableReadLock();
+      }
+    }
+
+    /// <summary>
+    /// Создать образ рецепта для завершённой CAD-сессии (публичный API для Velum, §3.7 ТЗ).
+    /// Создаёт <see cref="ActionsImage"/> с переданными <c>Params</c> (sessionId, token_sequence,
+    /// fingerprint) и возвращает его Id. Если образ с таким же ключом (включая Params) уже
+    /// существует — возвращает существующий.
+    /// </summary>
+    /// <param name="sessionId">Уникальный идентификатор CAD-сессии (ключ образа).</param>
+    /// <param name="tokenSequence">Токен-последовательность сессии (короткая строка или хэш).</param>
+    /// <param name="fingerprint">Отпечаток геометрии после последней операции.</param>
+    /// <param name="checkUnicum">Проверять уникальность образа (по умолчанию — да).</param>
+    /// <returns>
+    /// Кортеж (Id, Image): Id — уникальный идентификатор образа в движке;
+    /// Image — созданный или существующий образ рецепта (null при пустом sessionId).
+    /// </returns>
+    /// <remarks>
+    /// Метод не использует <c>*.Instance</c> внутри логики (§9 AGENTS.md).
+    /// Params входят в ключ уникальности, поэтому разные sessionId дают разные образы.
+    /// CAD-паттерны НЕ кладутся в CommandPatternIdList (§3.7 ТЗ).
+    /// </remarks>
+    public (int Id, ActionsImage Image) CreateRecipeImage(
+        string sessionId,
+        string tokenSequence,
+        string fingerprint,
+        bool checkUnicum = true)
+    {
+      if (string.IsNullOrEmpty(sessionId))
+        return (0, null);
+
+      var @params = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+      @params["sessionId"] = sessionId;
+      if (!string.IsNullOrEmpty(tokenSequence))
+        @params["token_sequence"] = tokenSequence;
+      if (!string.IsNullOrEmpty(fingerprint))
+        @params["fingerprint"] = fingerprint;
+
+      // kind=0 — объективное действие; actIdList пуст (CAD-сессия без ID действий);
+      // phraseIdList пуст (CAD-паттерны не в PerceptionImage, §2.3);
+      // commandPatternIdList пуст (§3.7: CAD-паттерны не в CommandPatternIdList).
+      return CreateRecipeImageCore(0, null, null, null, 0, 0, AgentVisualColor.White, checkUnicum, @params);
+    }
+
+    /// <summary>
+    /// Создать образ рецепта с полным набором параметров (внутренний вызов с блокировкой).
+    /// </summary>
+    /// <param name="kind">Тип образа.</param>
+    /// <param name="actIdList">Список ID действий.</param>
+    /// <param name="phraseIdList">Список ID фраз.</param>
+    /// <param name="commandPatternIdList">Список ID паттернов команды.</param>
+    /// <param name="toneId">ID тона.</param>
+    /// <param name="moodId">ID настроения.</param>
+    /// <param name="visualColorId">Код зрительного канала.</param>
+    /// <param name="checkUnicum">Проверять уникальность.</param>
+    /// <param name="params">Параметры моторного действия (sessionId, token_sequence, fingerprint).</param>
+    /// <returns>ID образа и сам образ.</returns>
+    private (int Id, ActionsImage Image) CreateRecipeImageCore(
+        int kind,
+        List<int> actIdList,
+        List<int> phraseIdList,
+        List<int> commandPatternIdList,
+        int toneId,
+        int moodId,
+        int visualColorId,
+        bool checkUnicum,
+        Dictionary<string, string> @params)
+    {
+      if (!AgentVisualColor.IsValidCode(visualColorId))
+        visualColorId = AgentVisualColor.White;
+
+      _lock.EnterUpgradeableReadLock();
+      try
+      {
+        if (checkUnicum)
+        {
+          var existing = CheckUnicumActionsImageNoLock(kind, actIdList, phraseIdList, commandPatternIdList, toneId, moodId, visualColorId, @params);
+          if (existing.Image != null)
+            return existing;
+        }
+
+        _lock.EnterWriteLock();
+        try
+        {
+          return CreateActionsImageCore(0, kind, actIdList, phraseIdList, commandPatternIdList, toneId, moodId, visualColorId, false, @params, allowEmptyLists: true);
         }
         finally
         {
