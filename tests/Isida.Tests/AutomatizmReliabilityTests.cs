@@ -78,10 +78,10 @@ namespace Isida.Tests
     #region Стартовый запас надёжности
 
     [Theory]
-    [InlineData(2, 10)]
+    [InlineData(2, 20)]
     [InlineData(3, 6)]
-    [InlineData(4, 4)]
-    [InlineData(5, 4)]
+    [InlineData(4, 2)]
+    [InlineData(5, 2)]
     public void GetInitialCount_DefaultRole_MatchesMaxCount(int stage, int expected)
     {
       Assert.Equal(expected,
@@ -102,24 +102,26 @@ namespace Isida.Tests
     }
 
     [Theory]
-    [InlineData(2, 2)]
+    [InlineData(2, 4)]
     [InlineData(3, 3)]
-    [InlineData(4, 4)]
-    [InlineData(5, 4)]
-    public void GetToleratedNegatives_GrowsWithStage(int stage, int expected)
+    [InlineData(4, 2)]
+    [InlineData(5, 2)]
+    public void GetToleratedNegatives_ShrinksWithStage(int stage, int expected)
     {
+      // Чем ниже стадия, тем консервативнее автоматизм: молодая реакция переживает больше промахов,
+      // зрелая — меньше (она уже «оплачена» и её сбой дороже по репутации, а не по запасу).
       Assert.Equal(expected, AutomatizmConsolidationService.GetToleratedNegatives(stage));
     }
 
     [Theory]
-    [InlineData(2, 2)]
+    [InlineData(2, 4)]
     [InlineData(3, 3)]
-    [InlineData(4, 4)]
-    [InlineData(5, 4)]
+    [InlineData(4, 2)]
+    [InlineData(5, 2)]
     public void GetInitialCount_HoldsToleratedNegativesThenPassivates(int stage, int tolerated)
     {
       // Запас и цена промаха живут в одной шкале, а число переживаемых промахов задаёт стадия:
-      // стадия 2 терпит два, стадия 3 — три, стадия 4+ — четыре. Пассивация — на следующем.
+      // стадия 2 терпит четыре, стадия 3 — три, стадия 4+ — два. Пассивация — на следующем.
       var atmz = NewAutomatizm(
           usefulness: AutomatizmConsolidationService.GetInitialUsefulness(
               AutomatizmConsolidationService.AutomatizmCreationRole.Default, stage),
@@ -178,21 +180,22 @@ namespace Isida.Tests
     [Fact]
     public void TryPassivate_WeakNegative_Stage4_SeriesDoesNotPassivate()
     {
-      // Инерция зрелой стадии: серия слабых негативов расходует запас, но в пределах четырёх промахов
+      // Инерция зрелой стадии: серия слабых негативов расходует запас, но в пределах двух промахов
       // штатность держится — укоренившаяся реакция не выбрасывается из-за редких промахов.
+      // Запас стадии 4 наименьший (2 × шаг 1), поэтому серия короче, чем на младших стадиях.
       var atmz = NewAutomatizm(usefulness: 3, count: AutomatizmConsolidationService.GetMaxCount(4));
 
       for (int i = 0; i < AutomatizmConsolidationService.GetToleratedNegatives(4); i++)
         Assert.False(AutomatizmConsolidationService.TryPassivate(atmz, -1, 4));
 
       Assert.False(atmz.Usefulness < 0);
-      Assert.True(atmz.Count >= 0);
+      Assert.Equal(0, atmz.Count);
     }
 
     [Fact]
     public void TryPassivate_Stage2_FirstShotOnlyBurnsReserve()
     {
-      // Стадия закрепления: запас уверенности (2) и запас надёжности (15) — это три промаха.
+      // Стадия закрепления: запас уверенности (2) и запас надёжности (20) — это пять промахов.
       // Первый снимает пункт убеждённости и шаг надёжности, штатность сохраняется
       // (регресс случая 38: полезность 2 − 1 = 1, а не −1).
       var atmz = NewAutomatizm(
@@ -204,7 +207,7 @@ namespace Isida.Tests
 
       Assert.False(passivated);
       Assert.Equal(1, atmz.Usefulness);
-      Assert.Equal(5, atmz.Count);
+      Assert.Equal(15, atmz.Count);
     }
 
     [Fact]
@@ -222,7 +225,7 @@ namespace Isida.Tests
 
       Assert.False(passivated);
       Assert.Equal(0, atmz.Usefulness);
-      Assert.Equal(0, atmz.Count);
+      Assert.Equal(10, atmz.Count);
     }
 
     [Fact]
@@ -273,7 +276,8 @@ namespace Isida.Tests
     public void TryPassivate_Stage4_WithZeroUsefulness_DoesNotPassivateOnFirstShot()
     {
       // Регресс «одного негатива»: раньше Usefulness 0 − 1 = −1 снимал штатность немедленно.
-      // Теперь решение принимает запас надёжности, а он на стадии 4 рассчитан на два промаха.
+      // Теперь решение принимает запас надёжности, а он на стадии 4 рассчитан на два промаха
+      // (терпение 2 × шаг 1), поэтому первый промах штатность не снимает.
       var atmz = NewAutomatizm(
           usefulness: 0,
           count: AutomatizmConsolidationService.GetMaxCount(4));
