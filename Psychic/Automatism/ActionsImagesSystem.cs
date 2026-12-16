@@ -609,16 +609,28 @@ namespace ISIDA.Psychic.Automatism
         return (0, null);
 
       var @params = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-      @params["sessionId"] = sessionId;
+      @params["sessionId"] = SanitizeRecipeParamValue(sessionId);
       if (!string.IsNullOrEmpty(tokenSequence))
-        @params["token_sequence"] = tokenSequence;
+        @params["token_sequence"] = SanitizeRecipeParamValue(tokenSequence);
       if (!string.IsNullOrEmpty(fingerprint))
-        @params["fingerprint"] = fingerprint;
+        @params["fingerprint"] = SanitizeRecipeParamValue(fingerprint);
 
       // kind=0 — объективное действие; actIdList пуст (CAD-сессия без ID действий);
       // phraseIdList пуст (CAD-паттерны не в PerceptionImage, §2.3);
       // commandPatternIdList пуст (§3.7: CAD-паттерны не в CommandPatternIdList).
       return CreateRecipeImageCore(0, null, null, null, 0, 0, AgentVisualColor.White, checkUnicum, @params);
+    }
+
+    /// <summary>
+    /// Привести значение параметра образа рецепта к формату <c>Params</c>: формат
+    /// персистенции <c>key=value;key=value</c> использует <c>;</c> как разделитель без
+    /// экранирования (§3.7 ТЗ), поэтому <c>;</c> в значении заменяется на <c>,</c>.
+    /// </summary>
+    /// <param name="value">Значение параметра (sessionId, token_sequence, fingerprint).</param>
+    /// <returns>Значение без символов <c>;</c>; <c>=</c> сохраняется.</returns>
+    private static string SanitizeRecipeParamValue(string value)
+    {
+      return string.IsNullOrEmpty(value) ? string.Empty : value.Replace(';', ',');
     }
 
     /// <summary>

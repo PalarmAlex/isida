@@ -112,6 +112,32 @@ namespace Isida.Tests
     }
 
     [Fact]
+    public void CreateRecipeImage_SemicolonInValues_ReplacedByComma()
+    {
+      // §3.7: формат Params — key=value;key=value, разделитель `;` без экранирования,
+      // поэтому `;` в значении ломает персистенцию (fingerprint вида mass=…;vol=…).
+      string sessionId = UniqueSessionId();
+      const string fingerprint = "mass=1.23123325;vol=0.00015684500000000002;bbox=0.1,0.1235,0.0127";
+
+      var (id, image) = ActionImages.CreateRecipeImage(sessionId, "cad.sketch.create", fingerprint);
+
+      Assert.True(id > 0);
+      Assert.Equal("mass=1.23123325,vol=0.00015684500000000002,bbox=0.1,0.1235,0.0127",
+          image.Params["fingerprint"]);
+      Assert.Equal(sessionId, image.Params["sessionId"]);
+
+      // Round-trip через персистенцию: ровно три якорных ключа, лишние не появляются.
+      var parsed = AddUtils.ParseParams(AddUtils.ParamsToString(image.Params));
+      Assert.Equal(3, parsed.Count);
+      Assert.Equal("mass=1.23123325,vol=0.00015684500000000002,bbox=0.1,0.1235,0.0127",
+          parsed["fingerprint"]);
+      Assert.True(parsed.ContainsKey("sessionId"));
+      Assert.True(parsed.ContainsKey("token_sequence"));
+      Assert.False(parsed.ContainsKey("vol"));
+      Assert.False(parsed.ContainsKey("bbox"));
+    }
+
+    [Fact]
     public void CreateRecipeImage_NullOptionalParams_OnlySessionIdInParams()
     {
       string sessionId = UniqueSessionId();

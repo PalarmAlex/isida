@@ -247,3 +247,15 @@
 7. Уровень **[A]**: подтверждено зелёным регресс-тестом и чтением кода HEAD.
 
 **Сборка/тесты:** `dotnet build isida.csproj -c Debug --no-restore` → 0 warning / 0 error; `dotnet test tests/Isida.Tests/Isida.Tests.csproj` → **882/882** (было 875 до правок + 7 новых).
+
+### 2026-12-16 — Случай 56, эвристика E60 (живой прогон §3.7: `fingerprint` в `Params` образа рецепта с `;`)
+
+1. Номера свободны: случай 56 и эвристика E60 ранее не использовались (последние занятые — 55 и E59; проверено поиском по всем `DEBUG_CASEBOOK_*.md`).
+2. E60 **уточняет** E59(в): санитизация значений `Params` (`;` → `,`) обязана быть в публичном API движка (`CreateRecipeImage`), а не только на стороне вызывающего кода. В E59(в) проставлена пометка `⚠ УТОЧНЕНО случаем 56`; противоречия нет — Velum-санитизация остаётся как дополнительная защита, а не единственная мера.
+3. Тот же симптом не задублирован: случай 55 — про фильтр «пустой образ», случай 56 — про формат значения `Params` при записи; разные корни, разные правки.
+4. Якоря кода (правка): `Psychic\Automatism\ActionsImagesSystem.cs` — `CreateRecipeImage`, `SanitizeRecipeParamValue`; смежные: `AddUtils.ParamsToString`/`ParseParams` (`Common\AddUtils.cs`), Velum `CadSessionImageRules.SanitizeParamValue`, `CadSessionImageService.FinalizeSession`.
+5. «Трёх заплаток на одну дыру» — нет: один корень (значение `Params` не санитизировалось при записи) → одна правка в движке + подключение уже существующей санитизации в Velum.
+6. Уровень **[A]**: воспроизведено живыми данными (`action_images.dat`, образ 183), подтверждено зелёным регресс-тестом `CreateRecipeImage_SemicolonInValues_ReplacedByComma` (включая round-trip `ParamsToString`/`ParseParams`).
+7. Статус в указателе CB1 = «Исправлен»; живой образ 183 в `C:\ProgramData\VELUM` не переписывался (данные пользователя), новый прогон запишет санитизированный `fingerprint`.
+
+**Сборка/тесты:** `dotnet build isida.csproj -c Debug --no-restore` → 0 warning / 0 error; `dotnet test tests/Isida.Tests/Isida.Tests.csproj` → **883/883** (было 882 + 1 новый).
