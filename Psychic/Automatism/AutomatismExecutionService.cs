@@ -409,6 +409,11 @@ namespace ISIDA.Psychic.Automatism
       public bool IsWaitingForResult { get; set; }
       /// <summary>Состояние гомеостаза на момент начала ожидания (для оценки по эффекту стимула)</summary>
       public int StateAtWaitStart { get; set; }
+      /// <summary>
+      /// ID стартового автоматизма цепочки (0 — неизвестен). Хост исполняет мотор по этому ID:
+      /// вердикт реплея приходит на автоматизме, а оценка нужна звену (ТЗ CadOps R10/R12).
+      /// </summary>
+      public int StartAutomatizmId { get; set; }
       /// <summary>Была ли оценка задана (по стимулу или по таймауту с дефолтом)</summary>
       public bool OperatorEvaluated => LastEvaluation.HasValue;
       public int? LastEvaluation { get; set; }
@@ -472,7 +477,8 @@ namespace ISIDA.Psychic.Automatism
         LastStepPulse = pulseCount,
         LastEvaluation = null,
         CurrentLinkId = _automatizmChainsSystem.GetCurrentChainLink(chainId),
-        StateAtWaitStart = (int)AppGlobalState.CurrentOverallState
+        StateAtWaitStart = (int)AppGlobalState.CurrentOverallState,
+        StartAutomatizmId = _automatizmChainsSystem.GetChain(chainId)?.StartAutomatizmId ?? 0
       };
 
       AppGlobalState.IsAutomatizmChainActive = true;
@@ -634,6 +640,50 @@ namespace ISIDA.Psychic.Automatism
       }
 
       _activeChain.LastEvaluation = usefulness;
+      return true;
+    }
+
+    /// <summary>
+    /// Применяет внешний вердикт мотора к звену активной цепочки <b>до истечения окна ожидания</b>
+    /// (ТЗ CadOps R10/R12). Хост исполняет звено (CAD-реплей) и в момент завершения сравнивает
+    /// отпечаток геометрии с эталоном лога: <c>ok</c> → +1, <c>fingerprint_mismatch</c> → −1.
+    /// <para>
+    /// Метод только ЗАПИСЫВАЕТ оценку в контекст цепочки: полезность звена применяет
+    /// <see cref="ProcessAutomatizmChainsPulse"/> при закрытии окна. Запись до таймаута — ключевое
+    /// требование: иначе стадийный дефолт (на стадии 2 это 0) подменил бы вердикт.
+    /// </para>
+    /// </summary>
+    /// <param name="automatizmId">
+    /// ID стартового автоматизма цепочки. 0 — применить к текущему звену без сверки ID.
+    /// </param>
+    /// <param name="assessment">Оценка звена: +1, −1 или 0 (знак нормализуется).</param>
+    /// <returns><c>true</c>, если оценка записана в активное звено, ожидающее результат.</returns>
+    public bool TryApplyChainAssessment(int automatizmId, int assessment)
+    {
+      if (_activeChain == null)
+        return false;
+
+      if (!_activeChain.IsWaitingForResult)
+        return false;
+
+      if (automatizmId > 0 && _activeChain.StartAutomatizmId != automatizmId)
+      {
+        Logger.Info(
+            $"TryApplyChainAssessment: вердикт для автоматизма {automatizmId} отклонён " +
+            $"(активная цепочка {_activeChain.ChainId} запущена автоматизмом {_activeChain.StartAutomatizmId})");
+        return false;
+      }
+
+      int normalized = assessment > 0 ? 1 : (assessment < 0 ? -1 : 0);
+
+      if (_activeChain.LastEvaluation != normalized)
+      {
+        Logger.Info(
+            $"Оценка звена {_activeChain.CurrentLinkId} цепочки {_activeChain.ChainId} по вердикту мотора: " +
+            $"{_activeChain.LastEvaluation?.ToString() ?? "null"} -> {normalized}");
+      }
+
+      _activeChain.LastEvaluation = normalized;
       return true;
     }
 

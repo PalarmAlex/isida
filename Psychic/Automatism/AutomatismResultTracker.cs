@@ -36,12 +36,25 @@ namespace ISIDA.Psychic
     private readonly AutomatizmSystem _automatizmSystem;
     private EpisodicMemoryRulesService _episodicRulesService;
 
+    /// <summary>Сервис исполнения цепочек: держит контекст активной цепочки (оценка звена).</summary>
+    private AutomatismExecutionService _automatismExecutionService;
+
     /// <summary>
     /// Установить сервис записи правил эпизодической памяти (вызывается из IsidaEngine)
     /// </summary>
     public void SetEpisodicMemoryRulesService(EpisodicMemoryRulesService service)
     {
       _episodicRulesService = service;
+    }
+
+    /// <summary>
+    /// Установить сервис исполнения цепочек автоматизмов (вызывается из IsidaEngine).
+    /// Через него вердикт мотора записывается в контекст активного звена (ТЗ CadOps R12).
+    /// </summary>
+    /// <param name="service">Сервис исполнения цепочек автоматизмов.</param>
+    public void SetAutomatismExecutionService(AutomatismExecutionService service)
+    {
+      _automatismExecutionService = service;
     }
 
     /// <summary>
@@ -647,6 +660,58 @@ namespace ISIDA.Psychic
       catch (Exception ex)
       {
         Logger.Error($"NotifyMotorCompleted: automatizmId={automatizmId} error={ex.Message}");
+        return false;
+      }
+    }
+
+    /// <summary>
+    /// Сообщает, что мотор звена цепочки завершён, и <b>до</b> истечения окна ожидания записывает
+    /// вердикт в контекст активного звена (ТЗ CadOps R12). Хост исполняет звено (CAD-реплей) и
+    /// сравнивает отпечаток геометрии с эталоном лога: <c>ok</c> → +1, <c>fingerprint_mismatch</c> → −1.
+    /// <para>
+    /// Ключевое требование: оценка пишется в момент вердикта, а не при закрытии окна. Тогда
+    /// <see cref="AutomatismExecutionService.ProcessAutomatizmChainsPulse"/> по таймауту берёт эту
+    /// оценку, а не стадийный дефолт (на стадии 2 — 0), и полезность звена двигается вердиктом.
+    /// Отдельная ветка «игнорировать дефолт для CAD» не нужна.
+    /// </para>
+    /// </summary>
+    /// <param name="automatizmId">ID стартового автоматизма цепочки (хост резолвит его по сессии реплея).</param>
+    /// <param name="assessment">Оценка звена: +1, −1 или 0 (знак нормализуется в сервисе исполнения).</param>
+    /// <returns>
+    /// <c>true</c>, если вердикт записан в звено, ожидающее результат; <c>false</c>, если цепочка
+    /// не активна, звено не ждёт результат или вердикт пришёл на другой автоматизм.
+    /// </returns>
+    public bool NotifyMotorCompletedWithAssessment(int automatizmId, int assessment)
+    {
+      if (automatizmId <= 0)
+        return false;
+
+      try
+      {
+        if (_automatismExecutionService == null)
+        {
+          Logger.Error(
+              $"NotifyMotorCompletedWithAssessment: сервис исполнения цепочек не подключён " +
+              $"(automatizmId={automatizmId}, assessment={assessment})");
+          return false;
+        }
+
+        bool applied = _automatismExecutionService.TryApplyChainAssessment(automatizmId, assessment);
+
+        if (!applied)
+        {
+          Logger.Info(
+              $"NotifyMotorCompletedWithAssessment: вердикт не применён " +
+              $"(automatizmId={automatizmId}, assessment={assessment}, pulse={GlobalTimer.GlobalPulsCount})");
+          return false;
+        }
+
+        return true;
+      }
+      catch (Exception ex)
+      {
+        Logger.Error(
+            $"NotifyMotorCompletedWithAssessment: automatizmId={automatizmId} error={ex.Message}");
         return false;
       }
     }

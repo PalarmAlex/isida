@@ -973,6 +973,9 @@ SafeDispose(AutomatismExecution, "AutomatismExecution");
         context.ReflexesActivator.SetResearchLogger(context.ResearchLogger);
         context.AutomatismExecution.SetResearchLogger(context.ResearchLogger);
         context.ReflexesActivator.SetPsychicSystemm(context.PsychicSystem);
+        // ТЗ CadOps R12: вердикт мотора звена приходит в трекер результатов, а контекст активной
+        // цепочки живёт в сервисе исполнения — связываем явно, без перекрёстных ссылок.
+        context.AutomatismResult.SetAutomatismExecutionService(context.AutomatismExecution);
         AppGlobalState.WaitingPeriodForActionsVal = config.WaitingPeriodForActionsVal > 0
             ? config.WaitingPeriodForActionsVal
             : 30;
