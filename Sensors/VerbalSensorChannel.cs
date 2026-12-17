@@ -1172,6 +1172,33 @@ namespace ISIDA.Sensors
 
     #endregion
 
+    #region Файловый ввод-вывод
+
+    /// <summary>
+    /// Сохраняет деревья слов/фраз и песочницы канала на диск.
+    /// </summary>
+    /// <remarks>
+    /// Штатная точка записи — <see cref="Dispose"/> (деревья и песочницы сохраняются оттуда).
+    /// Метод нужен хостам, которые не получают <c>Dispose</c> при завершении процесса (закрытие
+    /// SolidWorks): без него данные сессии живут в памяти и теряются, а сохранённые ранее
+    /// ссылки на узлы фраз становятся битыми (см. DEBUG_CASEBOOK_3.md, случай 117).
+    /// Повторные вызовы безопасны — запись идёт через временный файл.
+    /// </remarks>
+    public void Save()
+    {
+      if (_disposed) return;
+
+      // WordTree и AtomicWordTree взаимоисключающие (один из них null), запись идёт в один файл.
+      WordTree?.Save();
+      AtomicWordTree?.Save();
+      PhraseTree?.Save();
+      WordSandbox?.Save();
+      PhraseSandbox?.Save();
+      PhraseTextSandbox?.Save();
+    }
+
+    #endregion
+
     #region Освобождение ресурсов
 
     /// <summary>

@@ -303,6 +303,36 @@ namespace Isida.Tests
 
     #endregion
 
+    #region Персистентность канала (случай 117, E178)
+
+    [Fact]
+    public void CadOpsChannel_Save_WritesPhraseToDisk()
+    {
+      // Регресс (случай 117): деревья слов/фраз канала сохранялись только из Dispose,
+      // поэтому при завершении хоста без выгрузки движка фраза сессии не попадала на диск,
+      // а сохранённая цепочка ссылалась на несуществующий после перезапуска узел.
+      var channel = SensorySystem.Instance.CadOpsChannel;
+      int phraseId = CreateCadPhrase("save");
+
+      string phrasesFile = System.IO.Path.Combine(
+          Engine.DataDir, "Sensors", "CadOpPhrases.dat");
+
+      // До Save узел на диске отсутствует (данные живут только в памяти).
+      List<string> before = System.IO.File.Exists(phrasesFile)
+          ? new List<string>(System.IO.File.ReadAllLines(phrasesFile))
+          : new List<string>();
+      Assert.DoesNotContain(before, line => line.StartsWith(phraseId + "|", StringComparison.Ordinal));
+
+      channel.Save();
+
+      List<string> after = System.IO.File.Exists(phrasesFile)
+          ? new List<string>(System.IO.File.ReadAllLines(phrasesFile))
+          : new List<string>();
+      Assert.Contains(after, line => line.StartsWith(phraseId + "|", StringComparison.Ordinal));
+    }
+
+    #endregion
+
     #region Вспомогательные
 
     /// <summary>Создаёт уникальный образ рецепта дельты (Params = sessionId/token_sequence).</summary>
