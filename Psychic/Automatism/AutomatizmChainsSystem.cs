@@ -506,9 +506,11 @@ namespace ISIDA.Psychic.Automatism
         if (link == null)
           throw new KeyNotFoundException($"Звено с ID {linkId} не найдено в цепочке {chainId}");
 
-        var allAutomatizms = _automatizmSystem.GetAllAutomatizms();
-        if (!allAutomatizms.Any(a => a.ID == actionsImageId))
-          warnings.Add($"Автоматизм с ID {actionsImageId} не существует");
+        // Проверяется существование образа действия звена, а не совпадение ID с автоматизмом:
+        // ActionsImageId и ID автоматизма — разные пространства (тот же корень, что в
+        // ValidateChain; см. DEBUG_CASEBOOK_1.md случай 57).
+        if (!DoesActionsImageExist(actionsImageId))
+          warnings.Add($"Образ действий с ID {actionsImageId} не существует");
 
         // Если меняем автоматизм, обновляем карту привязок
         if (link.ActionsImageId != actionsImageId)

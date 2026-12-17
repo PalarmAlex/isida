@@ -269,6 +269,38 @@ namespace Isida.Tests
       Assert.NotEmpty(issues);
     }
 
+    [Fact]
+    public void UpdateChainLink_WithExistingImage_DoesNotWarn()
+    {
+      // Регресс (случай 57, вторая точка корня): UpdateChainLink сверял ActionsImageId звена
+      // с ID автоматизма и выдавал «Автоматизм с ID N не существует» на валидном образе —
+      // обвязка Velum (LinkSequentialLinks) получала предупреждение на каждой линейной связи.
+      int imageId = CreateRecipeImage();
+
+      var created = AutomatizmChainsSystem.Instance.AddAutomatizmChain(
+          "CadOps link", "Тест линейных связей",
+          new List<AutomatizmChainsSystem.ChainLink>
+          {
+              new AutomatizmChainsSystem.ChainLink { ActionsImageId = imageId, Description = "сегмент 1" },
+              new AutomatizmChainsSystem.ChainLink { ActionsImageId = CreateRecipeImage(), Description = "сегмент 2" }
+          },
+          0, 0);
+
+      List<AutomatizmChainsSystem.ChainLink> stored =
+          AutomatizmChainsSystem.Instance.GetChainLinks(created.ChainId);
+      Assert.Equal(2, stored.Count);
+
+      var (success, warnings) = AutomatizmChainsSystem.Instance.UpdateChainLink(
+          created.ChainId, stored[0].ID, stored[0].ActionsImageId, stored[1].ID, 0,
+          stored[0].Description, stored[0].ChainUsefulness);
+
+      Assert.True(success);
+      Assert.Empty(warnings ?? new string[0]);
+
+      stored = AutomatizmChainsSystem.Instance.GetChainLinks(created.ChainId);
+      Assert.Equal(stored[1].ID, stored[0].SuccessNextLink);
+    }
+
     #endregion
 
     #region Вспомогательные
