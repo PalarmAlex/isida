@@ -494,6 +494,59 @@ namespace ISIDA.Sensors
       }
     }
 
+    /// <summary>
+    /// Резолвит список токенов в ID узлов дерева слов (ТЗ CadOps R8) для ретроспективного
+    /// разбора сессии: дельта не может пройти через <see cref="ProcessPhrase"/>, пока её токены
+    /// не в дереве слов. В отличие от <see cref="ProcessWord"/> метод не зависит от авторитарного
+    /// режима и порога распознавания — разбор выполняется по уже записанным данным, а не по
+    /// наблюдению среды, поэтому ветка слова создаётся сразу.
+    /// </summary>
+    /// <param name="tokens">Токены в порядке воспроизведения; пустые элементы пропускаются.</param>
+    /// <returns>
+    /// ID узлов дерева слов в порядке токенов. Токен вне словаря первичников в результат не
+    /// попадает (он не может быть распознан) — вызывающий код сверяет длину списка с числом
+    /// поданных токенов и отбраковывает неполные дельты.
+    /// </returns>
+    public List<int> ResolvePrimaryIds(List<string> tokens)
+    {
+      var result = new List<int>();
+      if (tokens == null)
+        return result;
+
+      _lock.EnterWriteLock();
+      try
+      {
+        foreach (string token in tokens)
+        {
+          if (string.IsNullOrWhiteSpace(token))
+            continue;
+
+          string word = token.Trim();
+
+          // Токен вне словаря первичников: регистрируем наблюдение в песочнице, но в дерево
+          // не берём — фраза из него не соберётся (атомарные токены ограничены словарём).
+          if (!_primaryTokens.ContainsKey(word))
+          {
+            WordSandbox.FindOrAdd(word, out _);
+            continue;
+          }
+
+          int branchId = FindWordBranchId(word);
+          if (branchId == 0)
+            branchId = AddWordBranch(word);
+
+          if (branchId != 0)
+            result.Add(branchId);
+        }
+
+        return result;
+      }
+      finally
+      {
+        _lock.ExitWriteLock();
+      }
+    }
+
     private bool IsGarbageWord(string word)
     {
       if (word.Length == 1 && !char.IsLetter(word[0]))

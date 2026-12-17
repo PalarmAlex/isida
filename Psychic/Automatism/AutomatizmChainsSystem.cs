@@ -638,10 +638,12 @@ namespace ISIDA.Psychic.Automatism
           return (false, issues.ToArray());
         }
 
-        var allAutomatizms = _automatizmSystem.GetAllAutomatizms();
         foreach (var link in chain.Links)
         {
-          if (!allAutomatizms.Any(a => a.ID == link.ActionsImageId))
+          // Проверяется существование образа действия звена (сообщение об ошибке — про образ),
+          // а не совпадение ID автоматизма с ActionsImageId: это разные пространства ID,
+          // и прежняя сверка делала цепочки невалидными всегда (ТЗ CadOps R9, гейт фазы E).
+          if (!DoesActionsImageExist(link.ActionsImageId))
             issues.Add($"Образ действий {link.ActionsImageId} в звене {link.ID} не существует");
 
           if (link.SuccessNextLink != 0 && link.SuccessNextLink <= link.ID)

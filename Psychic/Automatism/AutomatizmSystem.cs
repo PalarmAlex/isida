@@ -373,6 +373,57 @@ namespace ISIDA.Psychic.Automatism
     }
 
     /// <summary>
+    /// Смещение BranchID автоматизмов, привязанных к фразе (ветка «фраза → мотор»).
+    /// Согласуется с <see cref="GetAutomatizmBeliefFromPhraseId"/> и с разбором BranchID
+    /// в <c>PsychicSystem</c> (BranchID &gt; 2000000 — фраза).
+    /// </summary>
+    private const int PhraseBranchOffset = 2000000;
+
+    /// <summary>
+    /// Создаёт сдвиг-автоматизм, привязанный к фразе (ТЗ CadOps R11): ретроспективное
+    /// доучивание «узел <c>CadOpPhrases</c> → образ действий» по логу завершённой сессии.
+    /// Ветка привязки — <c>PhraseBranchOffset + phraseId</c>; начальные роль/полезность/надёжность
+    /// задаёт <see cref="CreateNewAutomatizm(int, int, bool, AutomatizmConsolidationService.AutomatizmCreationRole)"/>
+    /// по роли <c>Shift</c> и стадии эволюции.
+    /// </summary>
+    /// <param name="phraseId">ID узла дерева фраз (<c>CadOpPhrases</c>); 0 — отказ.</param>
+    /// <param name="actionsImageId">ID образа действий (рецепт дельты); 0 — отказ.</param>
+    /// <param name="evolutionStage">Стадия эволюции, на которой создаётся автоматизм; &lt; 2 — отказ.</param>
+    /// <returns>ID созданного (или уже существующего) автоматизма; 0 — если автоматизм не создан.</returns>
+    /// <remarks>
+    /// Маппинг «фраза → ветка дерева автоматизмов» выполняет хост (Velum): движок не знает
+    /// происхождения фразы и получает уже готовый <c>phraseId</c> из реестра provenance.
+    /// Дубликаты не отсеиваются (<c>checkUnicum: false</c>): повторный разбор той же сессии
+    /// обязан вернуть новый сдвиг на том же образе, иначе цепочка не пересоберётся.
+    /// </remarks>
+    public int CreateShiftAutomatizm(int phraseId, int actionsImageId, int evolutionStage)
+    {
+      if (phraseId <= 0 || actionsImageId <= 0)
+        return 0;
+
+      if (evolutionStage < 2)
+      {
+        Logger.Info($"CreateShiftAutomatizm: пропущен (стадия {evolutionStage} < 2) " +
+            $"phraseId={phraseId}, actionsImageId={actionsImageId}");
+        return 0;
+      }
+
+      var (id, automatizm) = CreateNewAutomatizm(
+          PhraseBranchOffset + phraseId,
+          actionsImageId,
+          checkUnicum: false,
+          AutomatizmConsolidationService.AutomatizmCreationRole.Shift);
+
+      if (automatizm == null)
+        return 0;
+
+      Logger.Info($"CreateShiftAutomatizm: сдвиг Id={id} на фразе {phraseId} " +
+          $"(образ={actionsImageId}, стадия={evolutionStage}, полезность={automatizm.Usefulness})");
+
+      return id;
+    }
+
+    /// <summary>
     /// Создает дубликат автоматизма
     /// </summary>
     public (int Id, Automatizm Automatizm) CreateDuplicateAutomatizm(int branchId, Automatizm source)
