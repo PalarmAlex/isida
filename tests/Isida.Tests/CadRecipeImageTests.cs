@@ -207,5 +207,68 @@ namespace Isida.Tests
     }
 
     #endregion
+
+    #region CreateDeltaRecipeImage — образ звена CadOps-цепочки (ТЗ CadOps R10)
+
+    [Fact]
+    public void CreateDeltaRecipeImage_CarriesLinkContractParams()
+    {
+      string sessionId = UniqueSessionId();
+      const string tokens = "cad.sketch.create cad.plane.front";
+      const string fingerprint = "mass=0,785;vol=0,00001;bbox=0,04,0,025,0,01";
+
+      var (id, image) = ActionImages.CreateDeltaRecipeImage(
+          sessionId, tokens, fingerprint, seqFrom: 1, seqTo: 2, checkUnicum: true);
+
+      Assert.True(id > 0, "образ звена не создан");
+      Assert.NotNull(image);
+
+      string resolvedSessionId;
+      int resolvedFrom;
+      int resolvedTo;
+      string resolvedFingerprint;
+      Assert.True(CadOpsLinkContract.TryResolve(
+          image.Params, out resolvedSessionId, out resolvedFrom, out resolvedTo, out resolvedFingerprint));
+      Assert.Equal(sessionId, resolvedSessionId);
+      Assert.Equal(1, resolvedFrom);
+      Assert.Equal(2, resolvedTo);
+      Assert.True(CadOpsLinkContract.IsCadLinkParams(image.Params));
+
+      // Точка с запятой в отпечатке не должна ломать формат Params (разделитель «;»).
+      Assert.DoesNotContain(";", image.Params[CadOpsLinkContract.FingerprintAfterKey]);
+      Assert.Equal(tokens, image.Params[CadOpsLinkContract.TokenSequenceKey]);
+    }
+
+    [Fact]
+    public void CreateDeltaRecipeImage_InvalidRange_ReturnsEmpty()
+    {
+      string sessionId = UniqueSessionId();
+
+      Assert.Equal(0, ActionImages.CreateDeltaRecipeImage(sessionId, "t", "f", 0, 2).Id);
+      Assert.Equal(0, ActionImages.CreateDeltaRecipeImage(sessionId, "t", "f", 3, 2).Id);
+      Assert.Equal(0, ActionImages.CreateDeltaRecipeImage(null, "t", "f", 1, 2).Id);
+    }
+
+    [Fact]
+    public void CadOpsLinkContract_TryResolve_RejectsIncompleteParams()
+    {
+      var missingSeq = new Dictionary<string, string>
+      {
+        { CadOpsLinkContract.SessionIdKey, "s_1" }
+      };
+      var reversed = CadOpsLinkContract.BuildLinkParams("s_1", null, null, 3, 2);
+
+      string sessionId;
+      int seqFrom;
+      int seqTo;
+      string fingerprintAfter;
+
+      Assert.False(CadOpsLinkContract.TryResolve(null, out sessionId, out seqFrom, out seqTo, out fingerprintAfter));
+      Assert.False(CadOpsLinkContract.TryResolve(missingSeq, out sessionId, out seqFrom, out seqTo, out fingerprintAfter));
+      Assert.False(CadOpsLinkContract.TryResolve(reversed, out sessionId, out seqFrom, out seqTo, out fingerprintAfter));
+      Assert.False(CadOpsLinkContract.IsCadLinkParams(missingSeq));
+    }
+
+    #endregion
   }
 }

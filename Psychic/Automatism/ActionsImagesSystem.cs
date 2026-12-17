@@ -622,6 +622,49 @@ namespace ISIDA.Psychic.Automatism
     }
 
     /// <summary>
+    /// Создать образ звена CadOps-цепочки — рецепт дельты сегмента учебной сессии
+    /// (ТЗ CadOps, ревизия 6.5, R10: контракт слайсинга). В отличие от образа сессии
+    /// (<see cref="CreateRecipeImage"/>) содержит границы слайса: <c>seq_from</c>,
+    /// <c>seq_to</c> и эталон <c>fingerprint_after</c> последней записи слайса.
+    /// </summary>
+    /// <param name="sessionId">Идентификатор CAD-сессии (ключ образа).</param>
+    /// <param name="tokenSequence">Токен-последовательность звена (пусто — ключ не пишется).</param>
+    /// <param name="fingerprintAfter">Эталон геометрии после звена (пусто — ключ не пишется).</param>
+    /// <param name="seqFrom">Первая операция слайса (включительно).</param>
+    /// <param name="seqTo">Последняя операция слайса (включительно).</param>
+    /// <param name="checkUnicum">Проверять уникальность образа (по умолчанию — да).</param>
+    /// <returns>
+    /// Кортеж (Id, Image): Id — идентификатор образа звена; 0 при некорректных границах слайса.
+    /// </returns>
+    /// <remarks>
+    /// Метод не использует <c>*.Instance</c> внутри логики (§9 AGENTS.md). Границы слайса
+    /// входят в ключ уникальности (<c>Params</c> участвуют в <c>ActionsImageUnicumKey</c>),
+    /// поэтому разные сегменты одной сессии дают разные образы.
+    /// </remarks>
+    public (int Id, ActionsImage Image) CreateDeltaRecipeImage(
+        string sessionId,
+        string tokenSequence,
+        string fingerprintAfter,
+        int seqFrom,
+        int seqTo,
+        bool checkUnicum = true)
+    {
+      if (string.IsNullOrEmpty(sessionId) || seqFrom <= 0 || seqTo < seqFrom)
+        return (0, null);
+
+      var @params = CadOpsLinkContract.BuildLinkParams(
+          sessionId,
+          tokenSequence,
+          fingerprintAfter,
+          seqFrom,
+          seqTo);
+
+      // Как и у образа сессии: ни моторных действий, ни фраз, ни командных паттернов —
+      // хост узнаёт о звене по Params (CAD-слайс), см. CadOpsLinkContract.
+      return CreateRecipeImageCore(0, null, null, null, 0, 0, AgentVisualColor.White, checkUnicum, @params);
+    }
+
+    /// <summary>
     /// Привести значение параметра образа рецепта к формату <c>Params</c>: формат
     /// персистенции <c>key=value;key=value</c> использует <c>;</c> как разделитель без
     /// экранирования (§3.7 ТЗ), поэтому <c>;</c> в значении заменяется на <c>,</c>.

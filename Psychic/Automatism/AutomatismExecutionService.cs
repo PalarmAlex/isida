@@ -149,6 +149,11 @@ namespace ISIDA.Psychic.Automatism
       // Проверка на смену условий
       if (AppGlobalState.IsNewConditions)
       {
+        // R15: активная цепочка в режиме исполнения не прерывается сменой условий до завершения
+        // текущего звена — иначе разбор/обучение сбивает только что собранную цепочку.
+        if (_activeChain.IsCadExecution)
+          return;
+
         StopCurrentAutomatizmChain(pulseCount);
         Logger.Info($"Цепочка автоматизмов завершена из-за смены условий");
         return;
@@ -159,6 +164,17 @@ namespace ISIDA.Psychic.Automatism
       // Если цепочка ожидает результат, проверяем, не пора ли выбрать следующее звено
       if (chain.IsWaitingForResult)
       {
+        // Режим исполнения CAD-звена (ТЗ CadOps R12): вердикт приходит от хоста позже окна
+        // отображения действия, поэтому стадийный дефолт неприменим, пока вердикт не пришёл.
+        if (chain.IsCadExecution && !chain.OperatorEvaluated)
+        {
+          if (pulseCount < chain.LastStepPulse + CadExecutionHardLimitPulses)
+            return;
+
+          Logger.Info($"CadOps-звено {_activeChain.CurrentLinkId} цепочки {chain.ChainId}: " +
+                      $"вердикт хоста не получен за {CadExecutionHardLimitPulses} пульсов — звено закрывается дефолтом");
+        }
+
         // Проверяем, истекло ли время ожидания оценки
         if (pulseCount >= chain.LastStepPulse + _reflexActionDuration)
         {
@@ -244,15 +260,23 @@ namespace ISIDA.Psychic.Automatism
         var actionIds = actionsImage.ActIdList?.ToList() ?? new List<int>();
 
         bool isVerbalResponse = phraseId > 0;
+
+        // Звено CadOps-цепочки (ТЗ CadOps R10): образ рецепта дельты не содержит ни моторных
+        // действий, ни фразы, а носителем слайса служат Params. Действие-носитель нужно, чтобы
+        // хост увидел параметры в активном действии (ApplyAction переносит imageParams).
+        bool isCadLink = CadOpsLinkContract.IsCadLinkParams(actionsImage.Params);
+
         if (!actionIds.Any())
         {
-          if (!isVerbalResponse)
+          if (!isVerbalResponse && !isCadLink)
             return (false, $"Автоматизм {automatizmId} не содержит связанных действий");
 
           if (_adaptiveActionsSystem.DefaultAdaptiveActionId <= 0)
-            return (false, "Невозможно выполнить вербальный автоматизм: не задано действие по умолчанию");
+            return (false, isCadLink
+                ? "Невозможно запустить звено CadOps: не задано действие-носитель по умолчанию"
+                : "Невозможно выполнить вербальный автоматизм: не задано действие по умолчанию");
 
-          // Фраза без моторного действия выполняется через действие по умолчанию.
+          // Фраза или CAD-звено без моторного действия — через действие по умолчанию.
           actionIds.Add(_adaptiveActionsSystem.DefaultAdaptiveActionId);
         }
 
@@ -288,6 +312,25 @@ namespace ISIDA.Psychic.Automatism
 
       StopCurrentAutomatizmChain(chainSchedulePulse);
       _pendingChainActivation = null;
+
+      // Стартовый автоматизм цепочки (ТЗ CadOps R7/R12) — триггер запуска, а не мотор: его образ
+      // и есть рецепт дельты первого звена, поэтому отдельное исполнение мотора задвоило бы
+      // реплей первого звена. Мотор исполняет звено цепочки, автоматизм лишь открывает цепочку.
+      int startChainId = ResolveStartChainId(automatizmId);
+      if (startChainId > 0)
+      {
+        _pendingChainActivation = new PendingChainActivation
+        {
+          ChainId = startChainId,
+          StartPulse = chainSchedulePulse,
+          StartAutomatizmId = automatizmId
+        };
+
+        Logger.Info($"Автоматизм {automatizmId} — стартовый для цепочки {startChainId}: " +
+            "мотор не исполняется, запуск цепочки запланирован");
+
+        return (true, string.Empty, true);
+      }
 
       var result = ExecuteAutomatizm(automatizmId, echoCommentary, level);
 
@@ -397,6 +440,13 @@ namespace ISIDA.Psychic.Automatism
     private int _reflexActionDuration = 0;
 
     /// <summary>
+    /// Жёсткий предел ожидания вердикта хоста для CAD-звена, пульсов (ТЗ CadOps R12).
+    /// Страховка от зависшего звена: если хост не сообщил вердикт (SolidWorks недоступен,
+    /// реплей упал до сверки), окно ожидания закрывается стадийным дефолтом.
+    /// </summary>
+    private const int CadExecutionHardLimitPulses = 60;
+
+    /// <summary>
     /// Активная цепочка автоматизмов
     /// </summary>
     private class ActiveAutomatizmChain
@@ -407,6 +457,11 @@ namespace ISIDA.Psychic.Automatism
       public int LastStepPulse { get; set; }
       public List<int> CompletedActions { get; set; } = new List<int>();
       public bool IsWaitingForResult { get; set; }
+      /// <summary>
+      /// Текущее звено исполняется хостом (CadOps-слайс, ТЗ CadOps R10): вердикт приходит извне,
+      /// окно ожидания не закрывается по таймауту отображения действия и не сбрасывается сменой условий.
+      /// </summary>
+      public bool IsCadExecution { get; set; }
       /// <summary>Состояние гомеостаза на момент начала ожидания (для оценки по эффекту стимула)</summary>
       public int StateAtWaitStart { get; set; }
       /// <summary>
@@ -429,6 +484,28 @@ namespace ISIDA.Psychic.Automatism
     #endregion
 
     #region Методы активации цепочек автоматизмов
+
+    /// <summary>
+    /// Определяет, является ли автоматизм стартовым для цепочки: <c>NextID</c> указывает на
+    /// существующую цепочку, и в ней <c>StartAutomatizmId</c> совпадает с этим автоматизмом.
+    /// </summary>
+    /// <param name="automatizmId">ID автоматизма.</param>
+    /// <returns>ID цепочки; 0 — автоматизм не стартовый (или цепочки недоступны).</returns>
+    private int ResolveStartChainId(int automatizmId)
+    {
+      if (!AreChainsAvailable || _automatizmChainsSystem == null)
+        return 0;
+
+      var automatizm = _automatizmSystem.GetAutomatizmById(automatizmId);
+      if (automatizm == null || automatizm.NextID <= 0)
+        return 0;
+
+      var chain = _automatizmChainsSystem.GetChain(automatizm.NextID);
+      if (chain == null || chain.StartAutomatizmId != automatizmId)
+        return 0;
+
+      return automatizm.NextID;
+    }
 
     /// <summary>
     /// Проверяет и активирует цепочку автоматизмов для указанного автоматизма
@@ -533,14 +610,25 @@ namespace ISIDA.Psychic.Automatism
       var actionIds = actionsImage.ActIdList?.ToList() ?? new List<int>();
       bool isVerbalOnly = !actionIds.Any() && phraseId > 0;
 
-      if (!actionIds.Any() && phraseId <= 0)
+      // Звено CadOps-цепочки (ТЗ CadOps R10/R12): рецепт дельты без действий и фраз —
+      // слайс описан в Params, мотор исполняет хост-среда по данным активного действия.
+      bool isCadLink = CadOpsLinkContract.IsCadLinkParams(actionsImage.Params);
+
+      if (!actionIds.Any() && phraseId <= 0 && !isCadLink)
       {
         Logger.Warning($"Образ действий {currentLink.ActionsImageId} не содержит ни действий, ни фразы");
         StopCurrentAutomatizmChain(pulseCount);
         return;
       }
 
-      if (isVerbalOnly)
+      if (isCadLink && _adaptiveActionsSystem.DefaultAdaptiveActionId <= 0)
+      {
+        Logger.Warning($"Невозможно запустить звено CadOps {currentLink.ActionsImageId}: не задано действие-носитель по умолчанию");
+        StopCurrentAutomatizmChain(pulseCount);
+        return;
+      }
+
+      if (isVerbalOnly || isCadLink)
       {
         if (_adaptiveActionsSystem.DefaultAdaptiveActionId <= 0)
         {
@@ -578,6 +666,18 @@ namespace ISIDA.Psychic.Automatism
       _activeChain.IsWaitingForResult = true;
       _activeChain.LastStepPulse = pulseCount;
       _activeChain.StateAtWaitStart = (int)AppGlobalState.CurrentOverallState;
+
+      // Режим исполнения CAD-звена (ТЗ CadOps R12/R15): вердикт приходит от хоста и может быть
+      // позже окна отображения действия — таймаут не закрывает звено, пока вердикт не пришёл
+      // (страховка — жёсткий предел пульсов, иначе звено зависло бы навсегда).
+      _activeChain.IsCadExecution = isCadLink;
+
+      if (isCadLink)
+      {
+        Logger.Info($"Звено {_activeChain.CurrentLinkId} цепочки {_activeChain.ChainId} — CadOps-слайс: " +
+                    $"ожидание вердикта хоста (предел {CadExecutionHardLimitPulses} пульсов)");
+        return;
+      }
 
       Logger.Info($"Выполнено звено {_activeChain.CurrentLinkId} цепочки {_activeChain.ChainId}, " +
                   $"ожидание оценки в течение {_reflexActionDuration} пульсов");
@@ -684,6 +784,11 @@ namespace ISIDA.Psychic.Automatism
       }
 
       _activeChain.LastEvaluation = normalized;
+
+      // Вердикт получен — режим ожидания хоста снят, окно закроется штатно с этой оценкой
+      // (стадийный дефолт уже недостижим: <see cref="OperatorEvaluated"/> = true).
+      _activeChain.IsCadExecution = false;
+
       return true;
     }
 

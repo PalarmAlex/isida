@@ -211,7 +211,12 @@ namespace ISIDA.Psychic.Automatism
         bool hasActions = actionsImage.ActIdList != null && actionsImage.ActIdList.Any();
         bool hasPhrase = actionsImage.PhraseIdList != null && actionsImage.PhraseIdList.Any();
 
-        if (!hasActions && !hasPhrase)
+        // Звено CadOps-цепочки (ТЗ CadOps R10): образ рецепта дельты не содержит ни моторных
+        // действий, ни фразы — данные слайса живут в Params. Мотор такого звена исполняет хост,
+        // движку нужен только носитель действия (DefaultAdaptiveActionId) для переноса Params.
+        bool isCadLink = CadOpsLinkContract.IsCadLinkParams(actionsImage.Params);
+
+        if (!hasActions && !hasPhrase && !isCadLink)
         {
           detail = "образ действий ID=" + automatizm.ActionsImageID + " пуст (нет ни действий, ни фразы)";
           return AutomatizmBlockReason.EmptyActions;
@@ -219,7 +224,9 @@ namespace ISIDA.Psychic.Automatism
 
         if (!hasActions && context.DefaultAdaptiveActionId <= 0)
         {
-          detail = "вербальный автоматизм без действия по умолчанию";
+          detail = isCadLink
+              ? "звено CadOps без действия-носителя (DefaultAdaptiveActionId не задан)"
+              : "вербальный автоматизм без действия по умолчанию";
           return AutomatizmBlockReason.NoDefaultAdaptiveAction;
         }
 
