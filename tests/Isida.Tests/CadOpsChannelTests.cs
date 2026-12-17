@@ -12,8 +12,8 @@ namespace Isida.Tests
   /// <list type="bullet">
   /// <item>CadOpsChannel создаётся, читает DefaultCadPrimaries.tmp (стартовый словарь токенов),
   /// принимает токен и строит фразу в AuthoritativeMode (§2.1, §2.2, §3.5).</item>
-  /// <item>Разделение очистки образов по каналам (§2.3): очистка вербального канала не затирает
-  /// командные образы (и наоборот); очистка CadOps — no-op, не задевает вербальные/командные.</item>
+  /// <item>Разделение очистки образов по каналам (§2.3, ревизия 6.5 R6/R3): очистка CadOps-канала
+  /// удаляет только образы канала ChannelId=CadOps, образы других каналов не затрагиваются.</item>
   /// </list>
   /// Интеграционный: использует живой движок из <see cref="EngineFixture"/>.
   /// </summary>
@@ -72,6 +72,72 @@ namespace Isida.Tests
         int phraseId = ch.FindPhraseId(text);
         Assert.NotEqual(0, phraseId);
         Assert.True(ch.PhraseExists(text));
+      }
+      finally
+      {
+        ch.AuthoritativeMode = originalMode;
+      }
+    }
+
+    [Fact]
+    public void CadOpsTokenBridge_PushesTokens_AndCreatesCadOpChannelImage()
+    {
+      // Интеграция провода токенов (фаза B ТЗ CadOps): токены CAD-сессии пушатся в
+      // CadOpsChannel в авторитарном режиме, фраза собирается в дерево CadOpPhrases,
+      // и по распознанному узлу создаётся CAD-образ восприятия с ChannelId=CadOps (R6/Q9).
+      // Дедупликация защищает от дублей при повторном пуше той же последовательности.
+      var ch = SensorySystem.Instance.CadOpsChannel;
+      bool originalMode = ch.AuthoritativeMode;
+      ch.AuthoritativeMode = true;
+      try
+      {
+        // Токены одной операции «эскиз на front» (порядок — как в CadLogTokenizer).
+        var tokens = new System.Collections.Generic.List<string>
+        {
+            "cad.sketch.create",
+            "cad.plane.front"
+        };
+
+        // Провод: push токенов → ProcessPhrase → ID узла.
+        var wordIds = new System.Collections.Generic.List<int>();
+        foreach (string token in tokens)
+        {
+          int? wordId = ch.ProcessWord(token);
+          Assert.True(wordId.HasValue, "токен должен приниматься в авторитарном режиме: " + token);
+          wordIds.Add(wordId.Value);
+        }
+
+        int? phraseId = ch.ProcessPhrase(wordIds);
+        Assert.True(phraseId.HasValue && phraseId.Value != 0, "фраза должна собираться в дерево CadOpPhrases");
+
+        // Создание CAD-образа по узлу (ChannelId=CadOps).
+        int imageId = Images.AddPerceptionImage(
+            new System.Collections.Generic.List<int>(),
+            new System.Collections.Generic.List<int> { phraseId.Value },
+            0,
+            null,
+            PerceptionImagesSystem.PerceptionChannel.CadOps);
+        Assert.True(imageId > 0);
+
+        var image = Images.GetPerceptionImageById(imageId);
+        Assert.NotNull(image);
+        Assert.Equal(PerceptionImagesSystem.PerceptionChannel.CadOps, image.ChannelId);
+        Assert.Contains(phraseId.Value, image.PhraseIdList);
+
+        // Повторный пуш той же последовательности → тот же узел → дедупликация образа.
+        var wordIds2 = new System.Collections.Generic.List<int>();
+        foreach (string token in tokens)
+          wordIds2.Add(ch.ProcessWord(token).Value);
+        int? phraseId2 = ch.ProcessPhrase(wordIds2);
+        Assert.Equal(phraseId.Value, phraseId2.Value);
+
+        int imageId2 = Images.AddPerceptionImage(
+            new System.Collections.Generic.List<int>(),
+            new System.Collections.Generic.List<int> { phraseId2.Value },
+            0,
+            null,
+            PerceptionImagesSystem.PerceptionChannel.CadOps);
+        Assert.Equal(imageId, imageId2); // дедупликация — тот же образ
       }
       finally
       {
@@ -145,33 +211,50 @@ namespace Isida.Tests
     }
 
     [Fact]
-    public void ClearCadOpsChannel_DoesNotClearAnyImages()
+    public void ClearCadOpsChannel_RemovesOnlyCadOpsChannelImages()
     {
-      int phraseSeed = Engine.NextSeed();
-      int commandSeed = Engine.NextSeed();
-      int imageId = Images.AddPerceptionImage(
+      // С ревизии 6.5 (R6/R3) CAD-образы — отдельный канал (ChannelId=CadOps): очистка
+      // CadOps-канала удаляет образы этого канала, образы других каналов целы.
+      int cadPhraseSeed = Engine.NextSeed();
+      int verbalPhraseSeed = Engine.NextSeed();
+
+      // CAD-образ: PhraseIdList = [узел CadOpPhrases], ChannelId = CadOps.
+      int cadImageId = Images.AddPerceptionImage(
           new System.Collections.Generic.List<int>(),
-          new System.Collections.Generic.List<int> { phraseSeed },
+          new System.Collections.Generic.List<int> { cadPhraseSeed },
           0,
-          new System.Collections.Generic.List<int> { commandSeed });
-      Assert.True(imageId > 0);
+          null,
+          PerceptionImagesSystem.PerceptionChannel.CadOps);
+      Assert.True(cadImageId > 0);
+
+      // Вербальный образ того же PhraseId-семени, но другой канал — не должен удалиться.
+      int verbalImageId = Images.AddPerceptionImage(
+          new System.Collections.Generic.List<int>(),
+          new System.Collections.Generic.List<int> { verbalPhraseSeed },
+          0,
+          null,
+          PerceptionImagesSystem.PerceptionChannel.Verbal);
+      Assert.True(verbalImageId > 0);
+
+      Assert.NotNull(Images.GetPerceptionImageById(cadImageId));
+      Assert.Equal(PerceptionImagesSystem.PerceptionChannel.CadOps,
+          Images.GetPerceptionImageById(cadImageId).ChannelId);
 
       var cadOps = SensorySystem.Instance.CadOpsChannel;
       int stage = AppGlobalState.EvolutionStage;
       AppGlobalState.EvolutionStage = 0;
       try
       {
-        cadOps.ClearAllTrees(); // no-op для образов восприятия (§2.3)
+        cadOps.ClearAllTrees(); // channel-scoped cleanup: удаляет образы ChannelId=CadOps (R3)
       }
       finally
       {
         AppGlobalState.EvolutionStage = stage;
       }
 
-      var image = Images.GetPerceptionImageById(imageId);
-      Assert.NotNull(image);
-      Assert.Contains(phraseSeed, image.PhraseIdList);        // вербальные целы
-      Assert.Contains(commandSeed, image.CommandPatternIdList); // командные целы
+      Assert.Null(Images.GetPerceptionImageById(cadImageId));                       // CAD-образ удалён
+      Assert.NotNull(Images.GetPerceptionImageById(verbalImageId));                 // вербальный цел
+      Assert.Contains(verbalPhraseSeed, Images.GetPerceptionImageById(verbalImageId).PhraseIdList);
     }
 
     #endregion

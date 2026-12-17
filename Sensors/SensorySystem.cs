@@ -351,13 +351,22 @@ namespace ISIDA.Sensors
     }
 
     /// <summary>
-    /// Очистка Cad-канала: no-op в MVP. CAD-поток не подключается к образам восприятия
-    /// (паттерны живут в дереве CadOpPhrases и provenance-реестре Velum), поэтому побочных
-    /// эффектов у очистки нет. Сигнатура и место под будущий метод сохранены.
+    /// Очистка Cad-канала: удаляет образы восприятия канала ChannelId=CadOps (channel-scoped,
+    /// ТЗ CadOps R6/R3). Образы других каналов не затрагиваются.
     /// </summary>
     private void OnCadOpsPhrasesCleared()
     {
-      // Намеренно пусто: CAD-паттерны не являются модальностью стимула (§2.3 ТЗ).
+      // С ревизии 6.5 (R6/R3) CAD-образы — отдельный канал (ChannelId=CadOps): очистка
+      // CadOps-канала удаляет образы этого канала (channel-scoped cleanup). Образы других
+      // каналов не затрагиваются.
+      try
+      {
+        _perceptionImagesSystem?.RemoveImagesByChannel(PerceptionImagesSystem.PerceptionChannel.CadOps);
+      }
+      catch (Exception ex)
+      {
+        Logger.Error(ex.Message);
+      }
     }
 
     #endregion

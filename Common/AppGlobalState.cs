@@ -90,6 +90,7 @@ public static class AppGlobalState
 
   private static bool _observationMode = false;
   private static bool _teachingMode = false;
+  private static bool _teachingSwitch = false;
   private static bool _assessmentAppliedThisPulse = false;
   private static bool _hostEnvironmentDegraded = false;
   private static bool _homeostasisPulseSpeedDriftEnabled = true;
@@ -977,6 +978,29 @@ public static class AppGlobalState
     finally
     {
       _lock.ExitWriteLock();
+    }
+  }
+
+  /// <summary>
+  /// Флажок «авторитарное обучение подражанием» (ТЗ CadOps R4): независимый глобальный флаг,
+  /// задаётся адаптером (Velum) с пульта — чекбоксом «авторитарное обучение подражанием».
+  /// Гейт частоты перехвата UI, живого режима CAD-наблюдения (R7) и создания CAD-образов
+  /// восприятия (R6/Q9). Не связан с <see cref="TeachingMode"/> (mood-аффект «Учитель»):
+  /// настроение остаётся аффектом и не является выключателем CAD-обучения.
+  /// </summary>
+  public static bool TeachingSwitch
+  {
+    get
+    {
+      _lock.EnterReadLock();
+      try { return _teachingSwitch; }
+      finally { _lock.ExitReadLock(); }
+    }
+    set
+    {
+      _lock.EnterWriteLock();
+      try { _teachingSwitch = value; }
+      finally { _lock.ExitWriteLock(); }
     }
   }
 

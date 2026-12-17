@@ -41,12 +41,14 @@ namespace ISIDA.Common
           "# Контекст: BaseState — Level1 гомеостаза, StyleImageId — образ сочетания стилей поведения (Level2)";
 
       // Образы восприятия (пусковые стимулы для условных рефлексов)
-      public const string PerceptionImagesFormat = "# ID|InfluenceActionsList|PhraseIdList|CommandPatternIdList|VisualColorId";
+      public const string PerceptionImagesFormat = "# ID|InfluenceActionsList|PhraseIdList|CommandPatternIdList|VisualColorId|ChannelId";
       public const string PerceptionImagesLists = "# Формат списков: id1,id2,id3";
       public const string PerceptionImagesCommandPatternIdList =
           "# CommandPatternIdList: ID паттернов CommandChannel PhraseTree (через запятую); столбец опционален в старых файлах (как пусто)";
       public const string PerceptionImagesVisualColor =
           "# VisualColorId: 0 белый, 1 чёрный, 2–8 спектр (см. AgentVisualColor); столбец опционален в старых файлах (как 0)";
+      public const string PerceptionImagesChannelId =
+          "# ChannelId: канал образа (0=Legacy/смешанный, 1=вербальный, 2=CadOps, ТЗ CadOps R6); столбец опционален в старых файлах (как 0)";
 
       // Безусловные рефлексы
       public const string GeneticReflexesFormat = "# Формат: ID|Level1|Level2|influence_action_ids|command_pattern_ids|Моторные действия|ReflexChainID|VisualColorId";
@@ -357,13 +359,16 @@ namespace ISIDA.Common
           continue;
 
         var parts = trimmed.Split('|');
-        if (parts.Length < 3 || parts.Length > 5)
+        // Допустимо 3..6 полей: 3 — ID|actions|phrases (старый); 4 — +цвет;
+        // 5 — +CommandPatternIdList; 6 — +ChannelId (ТЗ CadOps R6).
+        if (parts.Length < 3 || parts.Length > 6)
           return false;
 
         if (!int.TryParse(parts[0], out int id) || id <= 0)
           return false;
 
-        int colorPartIndex = parts.Length == 4 ? 3 : (parts.Length == 5 ? 4 : -1);
+        // Цвет — на индексе 3 (формат 4) или 4 (формат 5/6); в формате 3 отсутствует.
+        int colorPartIndex = parts.Length == 4 ? 3 : (parts.Length >= 5 ? 4 : -1);
         if (colorPartIndex >= 0)
         {
           if (string.IsNullOrWhiteSpace(parts[colorPartIndex]) ||

@@ -110,6 +110,24 @@ namespace ISIDA.Reflexes
     private const string BehaviorStyleImagesFileName = "BehaviorStyleImages";
 
     /// <summary>
+    /// Коды каналов образа восприятия (<see cref="PerceptionImage.ChannelId"/>, ТЗ CadOps R6):
+    /// 0 — Legacy/смешанный (все существующие образы), 1 — вербальный, 2 — CadOps (CAD-операции).
+    /// CAD-образы одноканальны: <c>PhraseIdList</c> хранит узел дерева <c>CadOpPhrases</c>,
+    /// канал различает <c>ChannelId</c> (коллизия ID между каналами снята).
+    /// </summary>
+    public static class PerceptionChannel
+    {
+      /// <summary>Legacy/смешанный канал (значение по умолчанию; старые образы).</summary>
+      public const int Legacy = 0;
+
+      /// <summary>Вербальный канал (фразы вербального стимула).</summary>
+      public const int Verbal = 1;
+
+      /// <summary>Канал CAD-операций (узлы дерева CadOpPhrases).</summary>
+      public const int CadOps = 2;
+    }
+
+    /// <summary>
     /// Образы восприятия рефлексов
     /// </summary>
     public class PerceptionImage
@@ -133,6 +151,13 @@ namespace ISIDA.Reflexes
       /// Список ID паттернов команды (CommandChannel PhraseTree)
       /// </summary>
       public List<int> CommandPatternIdList { get; set; } = new List<int>();
+
+      /// <summary>
+      /// Код канала образа (<see cref="PerceptionChannel"/>, ТЗ CadOps R6): 0 — Legacy/смешанный,
+      /// 1 — вербальный, 2 — CadOps. CAD-образы одноканальны: <see cref="PhraseIdList"/> хранит
+      /// узел дерева <c>CadOpPhrases</c>, канал различает <see cref="ChannelId"/>.
+      /// </summary>
+      public int ChannelId { get; set; }
 
       /// <summary>
       /// Код зрительного канала (см. <see cref="AgentVisualColor"/>). Всегда задан; по умолчанию белый (0).
@@ -237,12 +262,13 @@ namespace ISIDA.Reflexes
     }
 
     /// <summary>
-    /// Строгое равенство содержимого образов (включая цвет и командный канал).
+    /// Строгое равенство содержимого образов (включая цвет, канал и списки модальностей).
     /// </summary>
     public static bool PerceptionImagesEqual(PerceptionImage a, PerceptionImage b)
     {
       if (a == null || b == null) return false;
       return a.VisualColorId == b.VisualColorId &&
+             a.ChannelId == b.ChannelId &&
              a.InfluenceActionsList.OrderBy(x => x).SequenceEqual(b.InfluenceActionsList.OrderBy(x => x)) &&
              a.PhraseIdList.OrderBy(x => x).SequenceEqual(b.PhraseIdList.OrderBy(x => x)) &&
              a.CommandPatternIdList.OrderBy(x => x).SequenceEqual(b.CommandPatternIdList.OrderBy(x => x));
@@ -394,8 +420,9 @@ namespace ISIDA.Reflexes
     /// <param name="phraseIdList">Список ID фраз</param>
     /// <param name="visualColorId">Код зрительного канала (<see cref="AgentVisualColor"/>)</param>
     /// <param name="commandPatternIdList">Список ID паттернов команды</param>
+    /// <param name="channelId">Код канала образа (<see cref="PerceptionChannel"/>): 0 — Legacy, 1 — вербальный, 2 — CadOps (ТЗ CadOps R6). CAD-образы одноканальны.</param>
     /// <returns>ID существующего или нового образа. 0 если ошибка</returns>
-    public int AddPerceptionImage(List<int> influenceActionList, List<int> phraseIdList, int visualColorId = 0, List<int> commandPatternIdList = null)
+    public int AddPerceptionImage(List<int> influenceActionList, List<int> phraseIdList, int visualColorId = 0, List<int> commandPatternIdList = null, int channelId = PerceptionChannel.Legacy)
     {
       if (!AgentVisualColor.IsValidCode(visualColorId))
         visualColorId = AgentVisualColor.White;
@@ -414,6 +441,7 @@ namespace ISIDA.Reflexes
         // Порядок командного канала нормализуем сортировкой — иначе [3,1] и [1,3] дают
         // разные образы и дедупликация ниже не срабатывает (дубликат с новым ID).
         CommandPatternIdList = commandPatternIdList?.OrderBy(x => x).ToList() ?? new List<int>(),
+        ChannelId = channelId,
         VisualColorId = visualColorId
       };
 
@@ -436,6 +464,7 @@ namespace ISIDA.Reflexes
             InfluenceActionsList = newPerceptionImage.InfluenceActionsList,
             PhraseIdList = newPerceptionImage.PhraseIdList,
             CommandPatternIdList = newPerceptionImage.CommandPatternIdList,
+            ChannelId = newPerceptionImage.ChannelId,
             VisualColorId = visualColorId
           };
 
@@ -456,6 +485,7 @@ namespace ISIDA.Reflexes
       if (existing == null || newImage == null) return false;
 
       return existing.VisualColorId == newImage.VisualColorId &&
+             existing.ChannelId == newImage.ChannelId &&
              existing.InfluenceActionsList.OrderBy(x => x).SequenceEqual(
                  newImage.InfluenceActionsList.OrderBy(x => x)) &&
              existing.PhraseIdList.OrderBy(x => x).SequenceEqual(
@@ -640,6 +670,7 @@ namespace ISIDA.Reflexes
 
             int colorId = AgentVisualColor.White;
             var commandPatternIdList = new List<int>();
+            int channelId = PerceptionChannel.Legacy;
             if (parts.Length == 4)
             {
               if (int.TryParse(parts[3].Trim(), out int parsedColorOld))
@@ -650,6 +681,9 @@ namespace ISIDA.Reflexes
               commandPatternIdList = AddUtils.ParseIntList(parts[3]).OrderBy(x => x).ToList();
               if (int.TryParse(parts[4].Trim(), out int parsedColor))
                 colorId = AgentVisualColor.IsValidCode(parsedColor) ? parsedColor : AgentVisualColor.White;
+              // Шестое поле ChannelId (ТЗ CadOps R6) — опционально; в старых файлах отсутствует (Legacy=0).
+              if (parts.Length >= 6 && int.TryParse(parts[5].Trim(), out int parsedChannel))
+                channelId = parsedChannel;
             }
 
             var perceptionImage = new PerceptionImage
@@ -658,6 +692,7 @@ namespace ISIDA.Reflexes
               InfluenceActionsList = AddUtils.ParseIntList(parts[1]),
               PhraseIdList = AddUtils.ParseIntList(parts[2]),
               CommandPatternIdList = commandPatternIdList,
+              ChannelId = channelId,
               VisualColorId = colorId
             };
 
@@ -742,14 +777,16 @@ namespace ISIDA.Reflexes
                   FileValidator.FileHeaders.PerceptionImagesFormat,
                   FileValidator.FileHeaders.PerceptionImagesLists,
                   FileValidator.FileHeaders.PerceptionImagesCommandPatternIdList,
-                  FileValidator.FileHeaders.PerceptionImagesVisualColor
+                  FileValidator.FileHeaders.PerceptionImagesVisualColor,
+                  FileValidator.FileHeaders.PerceptionImagesChannelId
                 };
 
         foreach (var image in _perceptionImages.Values.OrderBy(x => x.Id))
         {
           lines.Add($"{image.Id}|{AddUtils.IntListToString(image.InfluenceActionsList)}|" +
                     $"{AddUtils.IntListToString(image.PhraseIdList)}|" +
-                    $"{AddUtils.IntListToString(image.CommandPatternIdList)}|{image.VisualColorId}");
+                    $"{AddUtils.IntListToString(image.CommandPatternIdList)}|{image.VisualColorId}|" +
+                    $"{image.ChannelId}");
         }
 
         var lineCount = 4;
@@ -879,6 +916,38 @@ namespace ISIDA.Reflexes
         {
           image.CommandPatternIdList.Clear();
         }
+      }
+      finally
+      {
+        _lock.ExitWriteLock();
+      }
+    }
+
+    #endregion
+
+    #region Очистка по каналу
+
+    /// <summary>
+    /// Удаляет образы восприятия заданного канала (<see cref="PerceptionImage.ChannelId"/>,
+    /// ТЗ CadOps R3 — channel-scoped cleanup). Вызывается при очистке соответствующего канала;
+    /// образы других каналов не затрагиваются. Возвращает число удалённых образов.
+    /// </summary>
+    /// <param name="channelId">Код канала (<see cref="PerceptionChannel"/>).</param>
+    /// <returns>Число удалённых образов.</returns>
+    public int RemoveImagesByChannel(int channelId)
+    {
+      _lock.EnterWriteLock();
+      try
+      {
+        var toRemove = _perceptionImages.Values
+            .Where(img => img.ChannelId == channelId)
+            .Select(img => img.Id)
+            .ToList();
+
+        foreach (int id in toRemove)
+          _perceptionImages.Remove(id);
+
+        return toRemove.Count;
       }
       finally
       {
