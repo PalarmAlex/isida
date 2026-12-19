@@ -664,6 +664,7 @@ namespace ISIDA.Psychic
     /// <param name="toneId">ID тона сообщения</param>
     /// <param name="moodId">ID настроения сообщения</param>
     /// <param name="visualColorId">Код зрительного канала (см. <see cref="AgentVisualColor"/>)</param>
+    /// <param name="cadId">ID узла CAD-фразы (<c>CadOpPhrases</c>, PLAN-4 D27); 0 — CAD-стимула нет. Матчит только узлы с точным CadPhraseId &gt; 0.</param>
     /// <returns>True если нужно заблокировать рефлексы</returns>
     internal bool SensorActivation(
       int activationType,
@@ -674,11 +675,13 @@ namespace ISIDA.Psychic
       List<int> commandPatternIdList = null,
       int toneId = 0,
       int moodId = 0,
-      int visualColorId = 0)
+      int visualColorId = 0,
+      int cadId = 0)
     {
       // Тип 1 (смена Level1/стилей) без операторского стимула — автоматизмы не задействуются на любой стадии.
       if ((actionIdList?.Count ?? 0) == 0 && (phraseIdList?.Count ?? 0) == 0 &&
           (commandPatternIdList?.Count ?? 0) == 0 &&
+          cadId <= 0 &&
           visualColorId == AgentVisualColor.White)
         return false;
 
@@ -769,7 +772,8 @@ namespace ISIDA.Psychic
             firstSimbol,
             verbIdForTree,
             commandIdForTree,
-            visualColorId);
+            visualColorId,
+            cadId);
         bool deferredOperatorEvalScheduledThisStimulus = false;
 
         if (_understandingTreeSystem != null && _problemTreeSystem != null && automatizmNodeId > 0)
@@ -1423,6 +1427,7 @@ namespace ISIDA.Psychic
     /// <param name="verbId">ID вербального образа.</param>
     /// <param name="commandId">ID образа команды.</param>
     /// <param name="visualId">Код зрительного канала (<see cref="AgentVisualColor"/>).</param>
+    /// <param name="cadPhraseId">ID узла CAD-фразы (<c>CadOpPhrases</c>, PLAN-4 D27); 0 — CAD-стимула нет.</param>
     /// <param name="isUnrecognizedPhrase">Флаг нераспознанной фразы при обходе дерева.</param>
     internal int AutomatizmTreeActivation(
         int baseId,
@@ -1433,6 +1438,7 @@ namespace ISIDA.Psychic
         int verbId,
         int commandId,
         int visualId,
+        int cadPhraseId = 0,
         bool isUnrecognizedPhrase = false)
     {
       if (PulseCount < MinGlobalPulseForAutomatizmTreeActivation)
@@ -1454,6 +1460,7 @@ namespace ISIDA.Psychic
           verbId,
           commandId,
           visualId,
+          cadPhraseId,
           isUnrecognizedPhrase);
 
       return detectedNodeId;

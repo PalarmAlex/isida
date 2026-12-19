@@ -218,13 +218,14 @@ namespace Isida.Tests
       int cadPhraseSeed = Engine.NextSeed();
       int verbalPhraseSeed = Engine.NextSeed();
 
-      // CAD-образ: PhraseIdList = [узел CadOpPhrases], ChannelId = CadOps.
+      // CAD-образ: CadPhraseId = узел CadOpPhrases, ChannelId = CadOps, PhraseIdList пуст (PLAN-4 D21).
       int cadImageId = Images.AddPerceptionImage(
           new System.Collections.Generic.List<int>(),
-          new System.Collections.Generic.List<int> { cadPhraseSeed },
+          new System.Collections.Generic.List<int>(),
           0,
           null,
-          PerceptionImagesSystem.PerceptionChannel.CadOps);
+          PerceptionImagesSystem.PerceptionChannel.CadOps,
+          cadPhraseSeed);
       Assert.True(cadImageId > 0);
 
       // Вербальный образ того же PhraseId-семени, но другой канал — не должен удалиться.
@@ -255,6 +256,88 @@ namespace Isida.Tests
       Assert.Null(Images.GetPerceptionImageById(cadImageId));                       // CAD-образ удалён
       Assert.NotNull(Images.GetPerceptionImageById(verbalImageId));                 // вербальный цел
       Assert.Contains(verbalPhraseSeed, Images.GetPerceptionImageById(verbalImageId).PhraseIdList);
+    }
+
+    #endregion
+
+    #region PLAN-4 D21: CadPhraseId в образе восприятия
+
+    [Fact]
+    public void CadPerceptionImage_StoredInCadPhraseId_NotInPhraseIdList()
+    {
+      // D21: PhraseIdList остаётся чисто вербальным — CAD-узел идёт в отдельное поле CadPhraseId.
+      // Иначе резолв имён (тултипы журнала) читает CAD-ID через вербальный канал и даёт мусор.
+      int cadPhraseSeed = Engine.NextSeed();
+
+      int imageId = Images.AddPerceptionImage(
+          new System.Collections.Generic.List<int>(),
+          new System.Collections.Generic.List<int>(),
+          0,
+          null,
+          PerceptionImagesSystem.PerceptionChannel.CadOps,
+          cadPhraseSeed);
+      Assert.True(imageId > 0);
+
+      var image = Images.GetPerceptionImageById(imageId);
+      Assert.NotNull(image);
+      Assert.Equal(cadPhraseSeed, image.CadPhraseId);
+      Assert.Empty(image.PhraseIdList);
+      Assert.Equal(PerceptionImagesSystem.PerceptionChannel.CadOps, image.ChannelId);
+    }
+
+    [Fact]
+    public void CadPerceptionImage_DuplicateCadPhrase_ReturnsSameImageId()
+    {
+      // D21: дедуп CAD-образов по ChannelId + CadPhraseId — повторный вызов не плодит дубликат.
+      int cadPhraseSeed = Engine.NextSeed();
+
+      int firstId = Images.AddPerceptionImage(
+          new System.Collections.Generic.List<int>(), new System.Collections.Generic.List<int>(),
+          0, null, PerceptionImagesSystem.PerceptionChannel.CadOps, cadPhraseSeed);
+      int secondId = Images.AddPerceptionImage(
+          new System.Collections.Generic.List<int>(), new System.Collections.Generic.List<int>(),
+          0, null, PerceptionImagesSystem.PerceptionChannel.CadOps, cadPhraseSeed);
+
+      Assert.True(firstId > 0);
+      Assert.Equal(firstId, secondId);
+    }
+
+    [Fact]
+    public void CadPerceptionImage_DifferentCadPhrase_DifferentImageId()
+    {
+      // Разные CAD-фразы — разные образы (иначе дедуп схлопнет разные шаги сессии).
+      int seedA = Engine.NextSeed();
+      int seedB = Engine.NextSeed();
+
+      int idA = Images.AddPerceptionImage(
+          new System.Collections.Generic.List<int>(), new System.Collections.Generic.List<int>(),
+          0, null, PerceptionImagesSystem.PerceptionChannel.CadOps, seedA);
+      int idB = Images.AddPerceptionImage(
+          new System.Collections.Generic.List<int>(), new System.Collections.Generic.List<int>(),
+          0, null, PerceptionImagesSystem.PerceptionChannel.CadOps, seedB);
+
+      Assert.True(idA > 0 && idB > 0);
+      Assert.NotEqual(idA, idB);
+    }
+
+    [Fact]
+    public void CadPerceptionImage_SamePhraseIdDifferentChannel_NotConfused()
+    {
+      // Кросс-канальная изоляция образов: одинаковый числовой ID в вербальном и CAD-поле —
+      // разные образы (ChannelId различает), т.к. пространства ID разные.
+      int seed = Engine.NextSeed();
+
+      int verbalId = Images.AddPerceptionImage(
+          new System.Collections.Generic.List<int>(), new System.Collections.Generic.List<int> { seed },
+          0, null, PerceptionImagesSystem.PerceptionChannel.Verbal);
+      int cadId = Images.AddPerceptionImage(
+          new System.Collections.Generic.List<int>(), new System.Collections.Generic.List<int>(),
+          0, null, PerceptionImagesSystem.PerceptionChannel.CadOps, seed);
+
+      Assert.True(verbalId > 0 && cadId > 0);
+      Assert.NotEqual(verbalId, cadId);
+      Assert.Equal(0, Images.GetPerceptionImageById(verbalId).CadPhraseId);
+      Assert.Equal(seed, Images.GetPerceptionImageById(cadId).CadPhraseId);
     }
 
     #endregion

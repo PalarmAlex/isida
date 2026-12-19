@@ -441,6 +441,14 @@ namespace ISIDA.Actions
     public List<int> LastAppliedCommandPatternIdList { get; private set; } = new List<int>();
 
     /// <summary>
+    /// Узел CAD-фразы (<c>CadOpPhrases</c>), применённый в последнем <see cref="ApplyMultipleInfluenceActions"/>
+    /// (PLAN-4 D27, фаза D). Нужен, чтобы CAD-стимул доходил до активации дерева автоматизмов:
+    /// образ восприятия сам по себе автоматизм не активирует, <c>cadPhraseId</c> обязан дойти
+    /// до <c>PsychicSystem.SensorActivation(..., cadId)</c>. 0 — CAD-стимула не было.
+    /// </summary>
+    public int LastAppliedCadPhraseId { get; private set; }
+
+    /// <summary>
     /// Текущий ID частичного образа сочетаний пусковых стимулов: только действия.
     /// Используется как стимул б/у рефлексов
     /// </summary>
@@ -458,6 +466,11 @@ namespace ISIDA.Actions
     /// <param name="moodId">ID настроения.</param>
     /// <param name="visualColorId">Код зрительного канала сцены.</param>
     /// <param name="emergencyOverride">Аварийное переопределение (§6.2 EmergencyOverride).</param>
+    /// <param name="cadPhraseId">
+    /// Узел CAD-фразы (<c>CadOpPhrases</c>) для активации дерева автоматизмов (PLAN-4 D27, фаза D);
+    /// 0 — CAD-стимула нет. В образ восприятия <b>не</b> попадает: CAD-ID живёт в отдельном поле
+    /// <c>CadPhraseId</c> (D21), а <c>phraseIdList</c> остаётся чисто вербальным.
+    /// </param>
     /// <returns>Признак успеха и текст сообщения об ошибках при частичном применении.</returns>
     public (bool Success, string ErrorMessage) ApplyMultipleInfluenceActions(
         List<int> actionIdList,
@@ -467,7 +480,8 @@ namespace ISIDA.Actions
         int toneId = 0,
         int moodId = 0,
         int visualColorId = 0,
-        bool emergencyOverride = false)
+        bool emergencyOverride = false,
+        int cadPhraseId = 0)
     {
       string errorMessage = string.Empty;
 
@@ -500,6 +514,7 @@ namespace ISIDA.Actions
           visualColorId = AgentVisualColor.White;
         LastAppliedVisualColorId = visualColorId;
         LastAppliedCommandPatternIdList = commandPatternIdList?.ToList() ?? new List<int>();
+        LastAppliedCadPhraseId = cadPhraseId;
         var operatorStimulusIds = FilterOperatorStimulusActionIds(actionIdList);
         ActiveCurTriggerStimulusID = CreatePerceptionImage(
             operatorStimulusIds,
@@ -527,8 +542,16 @@ namespace ISIDA.Actions
         // открытом документе (цвет != белый) зажигал CS-путь и писал CS на том же пульсе, что
         // и US, затирая pending-CS и блокируя association (строгое CS.Pulse < US.Pulse) —
         // из-за чего условные рефлексы перестали создаваться.
+        //
+        // CAD-стимул (PLAN-4 D27, фаза D): cadPhraseId > 0 — такой же источник «фразевого»
+        // пути активации, как вербальная/командная фраза: без этого условия нажатие «Послать»
+        // с CAD-токенами не поднимало PhraseStimulusActivated, ReflexesActivator.ActiveFromPhrase
+        // не вызывался и SensorActivation(..., cadId) не получал сигнал — распознавание CAD-фразы
+        // не влияло на поведение. Рефлексный путь (ActiveFromPhrase) при cadPhraseId > 0
+        // корректно обрабатывает пустые списки фраз/команд/действий.
         bool verbalReflexPath = phraseIdList?.Any() == true
             || commandPatternIdList?.Any() == true
+            || cadPhraseId > 0
             || (visualColorId != AgentVisualColor.White && actionIdList?.Any() != true);
         if (verbalReflexPath)
           PhraseStimulusActivated?.Invoke(GlobalTimer.GlobalPulsCount, actionIdList, phraseIdList, toneId, moodId, authoritativeMode);

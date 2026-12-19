@@ -268,7 +268,7 @@ namespace Isida.Tests
             tokens.Add("cad.dir." + (string)op["dir"]);
             break;
           default:
-            Assert.True(false, $"неизвестная операция '{opName}' вне MVP");
+            Assert.Fail($"неизвестная операция '{opName}' вне MVP");
             break;
         }
 

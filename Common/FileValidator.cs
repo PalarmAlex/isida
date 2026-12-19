@@ -41,7 +41,7 @@ namespace ISIDA.Common
           "# Контекст: BaseState — Level1 гомеостаза, StyleImageId — образ сочетания стилей поведения (Level2)";
 
       // Образы восприятия (пусковые стимулы для условных рефлексов)
-      public const string PerceptionImagesFormat = "# ID|InfluenceActionsList|PhraseIdList|CommandPatternIdList|VisualColorId|ChannelId";
+      public const string PerceptionImagesFormat = "# ID|InfluenceActionsList|PhraseIdList|CommandPatternIdList|VisualColorId|ChannelId|CadPhraseId";
       public const string PerceptionImagesLists = "# Формат списков: id1,id2,id3";
       public const string PerceptionImagesCommandPatternIdList =
           "# CommandPatternIdList: ID паттернов CommandChannel PhraseTree (через запятую); столбец опционален в старых файлах (как пусто)";
@@ -49,6 +49,8 @@ namespace ISIDA.Common
           "# VisualColorId: 0 белый, 1 чёрный, 2–8 спектр (см. AgentVisualColor); столбец опционален в старых файлах (как 0)";
       public const string PerceptionImagesChannelId =
           "# ChannelId: канал образа (0=Legacy/смешанный, 1=вербальный, 2=CadOps, ТЗ CadOps R6); столбец опционален в старых файлах (как 0)";
+      public const string PerceptionImagesCadPhraseId =
+          "# CadPhraseId: ID узла CadOpPhrases (PLAN-4 D21); PhraseIdList остаётся чисто вербальным; столбец опционален в старых файлах (как 0)";
 
       // Безусловные рефлексы
       public const string GeneticReflexesFormat = "# Формат: ID|Level1|Level2|influence_action_ids|command_pattern_ids|Моторные действия|ReflexChainID|VisualColorId";
@@ -359,9 +361,10 @@ namespace ISIDA.Common
           continue;
 
         var parts = trimmed.Split('|');
-        // Допустимо 3..6 полей: 3 — ID|actions|phrases (старый); 4 — +цвет;
-        // 5 — +CommandPatternIdList; 6 — +ChannelId (ТЗ CadOps R6).
-        if (parts.Length < 3 || parts.Length > 6)
+        // Допустимо 3..7 полей: 3 — ID|actions|phrases (старый); 4 — +цвет;
+        // 5 — +CommandPatternIdList; 6 — +ChannelId (ТЗ CadOps R6);
+        // 7 — +CadPhraseId (PLAN-4 D21).
+        if (parts.Length < 3 || parts.Length > 7)
           return false;
 
         if (!int.TryParse(parts[0], out int id) || id <= 0)

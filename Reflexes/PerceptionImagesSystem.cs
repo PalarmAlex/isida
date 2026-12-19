@@ -154,10 +154,17 @@ namespace ISIDA.Reflexes
 
       /// <summary>
       /// Код канала образа (<see cref="PerceptionChannel"/>, ТЗ CadOps R6): 0 — Legacy/смешанный,
-      /// 1 — вербальный, 2 — CadOps. CAD-образы одноканальны: <see cref="PhraseIdList"/> хранит
-      /// узел дерева <c>CadOpPhrases</c>, канал различает <see cref="ChannelId"/>.
+      /// 1 — вербальный, 2 — CadOps.
       /// </summary>
       public int ChannelId { get; set; }
+
+      /// <summary>
+      /// ID узла CadOp-фразы (<c>CadOpPhrases</c>) — отдельное поле CAD-канала (PLAN-4 D21).
+      /// <see cref="PhraseIdList"/> остаётся чисто вербальным: ID вербального и CAD-деревьев —
+      /// разные пространства, класть CAD-узел в <see cref="PhraseIdList"/> нельзя (тултипы и
+      /// резолв имён читают его через вербальный канал). 0 — CAD-фраза не задана.
+      /// </summary>
+      public int CadPhraseId { get; set; }
 
       /// <summary>
       /// Код зрительного канала (см. <see cref="AgentVisualColor"/>). Всегда задан; по умолчанию белый (0).
@@ -262,13 +269,14 @@ namespace ISIDA.Reflexes
     }
 
     /// <summary>
-    /// Строгое равенство содержимого образов (включая цвет, канал и списки модальностей).
+    /// Строгое равенство содержимого образов (включая цвет, канал, CAD-фразу и списки модальностей).
     /// </summary>
     public static bool PerceptionImagesEqual(PerceptionImage a, PerceptionImage b)
     {
       if (a == null || b == null) return false;
       return a.VisualColorId == b.VisualColorId &&
              a.ChannelId == b.ChannelId &&
+             a.CadPhraseId == b.CadPhraseId &&
              a.InfluenceActionsList.OrderBy(x => x).SequenceEqual(b.InfluenceActionsList.OrderBy(x => x)) &&
              a.PhraseIdList.OrderBy(x => x).SequenceEqual(b.PhraseIdList.OrderBy(x => x)) &&
              a.CommandPatternIdList.OrderBy(x => x).SequenceEqual(b.CommandPatternIdList.OrderBy(x => x));
@@ -421,8 +429,9 @@ namespace ISIDA.Reflexes
     /// <param name="visualColorId">Код зрительного канала (<see cref="AgentVisualColor"/>)</param>
     /// <param name="commandPatternIdList">Список ID паттернов команды</param>
     /// <param name="channelId">Код канала образа (<see cref="PerceptionChannel"/>): 0 — Legacy, 1 — вербальный, 2 — CadOps (ТЗ CadOps R6). CAD-образы одноканальны.</param>
+    /// <param name="cadPhraseId">ID узла CAD-фразы (<c>CadOpPhrases</c>, PLAN-4 D21); 0 — не задан. Для CAD-каналов фраза передаётся только здесь, не в <paramref name="phraseIdList"/>.</param>
     /// <returns>ID существующего или нового образа. 0 если ошибка</returns>
-    public int AddPerceptionImage(List<int> influenceActionList, List<int> phraseIdList, int visualColorId = 0, List<int> commandPatternIdList = null, int channelId = PerceptionChannel.Legacy)
+    public int AddPerceptionImage(List<int> influenceActionList, List<int> phraseIdList, int visualColorId = 0, List<int> commandPatternIdList = null, int channelId = PerceptionChannel.Legacy, int cadPhraseId = 0)
     {
       if (!AgentVisualColor.IsValidCode(visualColorId))
         visualColorId = AgentVisualColor.White;
@@ -431,7 +440,7 @@ namespace ISIDA.Reflexes
       bool hasP = phraseIdList != null && phraseIdList.Any();
       bool hasCommand = commandPatternIdList != null && commandPatternIdList.Any();
       bool hasColorSignal = visualColorId != AgentVisualColor.White;
-      if (!hasA && !hasP && !hasCommand && !hasColorSignal)
+      if (!hasA && !hasP && !hasCommand && !hasColorSignal && cadPhraseId <= 0)
         return 0;
 
       var newPerceptionImage = new PerceptionImage
@@ -442,6 +451,7 @@ namespace ISIDA.Reflexes
         // разные образы и дедупликация ниже не срабатывает (дубликат с новым ID).
         CommandPatternIdList = commandPatternIdList?.OrderBy(x => x).ToList() ?? new List<int>(),
         ChannelId = channelId,
+        CadPhraseId = cadPhraseId,
         VisualColorId = visualColorId
       };
 
@@ -465,6 +475,7 @@ namespace ISIDA.Reflexes
             PhraseIdList = newPerceptionImage.PhraseIdList,
             CommandPatternIdList = newPerceptionImage.CommandPatternIdList,
             ChannelId = newPerceptionImage.ChannelId,
+            CadPhraseId = newPerceptionImage.CadPhraseId,
             VisualColorId = visualColorId
           };
 
@@ -486,6 +497,8 @@ namespace ISIDA.Reflexes
 
       return existing.VisualColorId == newImage.VisualColorId &&
              existing.ChannelId == newImage.ChannelId &&
+             // PLAN-4 D21: дедуп CAD-образов по ChannelId + CadPhraseId (O(1), без сравнения словарей).
+             existing.CadPhraseId == newImage.CadPhraseId &&
              existing.InfluenceActionsList.OrderBy(x => x).SequenceEqual(
                  newImage.InfluenceActionsList.OrderBy(x => x)) &&
              existing.PhraseIdList.OrderBy(x => x).SequenceEqual(
@@ -671,6 +684,7 @@ namespace ISIDA.Reflexes
             int colorId = AgentVisualColor.White;
             var commandPatternIdList = new List<int>();
             int channelId = PerceptionChannel.Legacy;
+            int cadPhraseId = 0;
             if (parts.Length == 4)
             {
               if (int.TryParse(parts[3].Trim(), out int parsedColorOld))
@@ -684,6 +698,9 @@ namespace ISIDA.Reflexes
               // Шестое поле ChannelId (ТЗ CadOps R6) — опционально; в старых файлах отсутствует (Legacy=0).
               if (parts.Length >= 6 && int.TryParse(parts[5].Trim(), out int parsedChannel))
                 channelId = parsedChannel;
+              // Седьмое поле CadPhraseId (PLAN-4 D21) — опционально; в старых файлах отсутствует (0).
+              if (parts.Length >= 7 && int.TryParse(parts[6].Trim(), out int parsedCad))
+                cadPhraseId = parsedCad;
             }
 
             var perceptionImage = new PerceptionImage
@@ -693,6 +710,7 @@ namespace ISIDA.Reflexes
               PhraseIdList = AddUtils.ParseIntList(parts[2]),
               CommandPatternIdList = commandPatternIdList,
               ChannelId = channelId,
+              CadPhraseId = cadPhraseId,
               VisualColorId = colorId
             };
 
@@ -778,7 +796,8 @@ namespace ISIDA.Reflexes
                   FileValidator.FileHeaders.PerceptionImagesLists,
                   FileValidator.FileHeaders.PerceptionImagesCommandPatternIdList,
                   FileValidator.FileHeaders.PerceptionImagesVisualColor,
-                  FileValidator.FileHeaders.PerceptionImagesChannelId
+                  FileValidator.FileHeaders.PerceptionImagesChannelId,
+                  FileValidator.FileHeaders.PerceptionImagesCadPhraseId
                 };
 
         foreach (var image in _perceptionImages.Values.OrderBy(x => x.Id))
@@ -786,7 +805,7 @@ namespace ISIDA.Reflexes
           lines.Add($"{image.Id}|{AddUtils.IntListToString(image.InfluenceActionsList)}|" +
                     $"{AddUtils.IntListToString(image.PhraseIdList)}|" +
                     $"{AddUtils.IntListToString(image.CommandPatternIdList)}|{image.VisualColorId}|" +
-                    $"{image.ChannelId}");
+                    $"{image.ChannelId}|{image.CadPhraseId}");
         }
 
         var lineCount = 4;

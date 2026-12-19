@@ -62,6 +62,11 @@ namespace ISIDA.Psychic.Automatism
     public int VisualID { get; set; }
 
     /// <summary>
+    /// ID узла CadOp-фразы (CadOpPhrases) — аналог VerbID/CommandID для CAD-канала восприятия.
+    /// </summary>
+    public int CadPhraseId { get; set; }
+
+    /// <summary>
     /// Дочерние узлы (ветвление)
     /// </summary>
     public List<AutomatizmNode> Children { get; set; } = new List<AutomatizmNode>();
@@ -202,6 +207,7 @@ namespace ISIDA.Psychic.Automatism
     /// <param name="verbID">ID вербального образа.</param>
     /// <param name="commandID">ID образа команды.</param>
     /// <param name="visualID">Код зрительного канала (<see cref="AgentVisualColor"/>); на родительских шагах ветки — 0.</param>
+    /// <param name="cadPhraseId">ID узла CadOpPhrases (Cad-канал).</param>
     /// <param name="checkUnicum">Проверять уникальность и отклонять дубликаты.</param>
     public (int Id, AutomatizmNode Node) CreateNewAutomatizmNode(
         AutomatizmNode parent,
@@ -214,6 +220,7 @@ namespace ISIDA.Psychic.Automatism
         int verbID,
         int commandID,
         int visualID,
+        int cadPhraseId,
         bool checkUnicum = true)
     {
       if (parent == null)
@@ -224,14 +231,14 @@ namespace ISIDA.Psychic.Automatism
 
       // Не допускаем под не-корнем только узлы «только BaseID» (все остальные 0) — иначе разрешаем эмоцию, toneMood и т.д.
       if (checkUnicum && parent.ID != 0
-          && emotionId == 0 && activityId == 0 && toneMoodId == 0 && simbolId == 0 && verbID == 0 && commandID == 0 && visualID == 0)
+          && emotionId == 0 && activityId == 0 && toneMoodId == 0 && simbolId == 0 && verbID == 0 && commandID == 0 && visualID == 0 && cadPhraseId == 0)
         return (0, null);
 
       try
       {
         if (checkUnicum)
         {
-          var existing = FindAutomatizmTreeNodeFromCondition(baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID);
+          var existing = FindAutomatizmTreeNodeFromCondition(baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, cadPhraseId);
           if (existing.Node != null)
             return existing;
         }
@@ -259,7 +266,8 @@ namespace ISIDA.Psychic.Automatism
           SimbolID = simbolId,
           VerbID = verbID,
           CommandID = commandID,
-          VisualID = visualID
+          VisualID = visualID,
+          CadPhraseId = cadPhraseId
         };
 
         parent.Children.Add(node);
@@ -285,6 +293,7 @@ namespace ISIDA.Psychic.Automatism
     /// <param name="verbID">ID вербального образа.</param>
     /// <param name="commandID">ID образа команды.</param>
     /// <param name="visualID">Код зрительного канала; 0 — нейтральный (белый).</param>
+    /// <param name="cadPhraseId">ID узла CadOpPhrases; 0 — нет Cad-фразы.</param>
     public (int Id, AutomatizmNode Node) FindAutomatizmTreeNodeFromCondition(
         int baseId,
         int emotionId,
@@ -292,8 +301,9 @@ namespace ISIDA.Psychic.Automatism
         int toneMoodId,
         int simbolId,
         int verbID,
-        int commandID = 0,
-        int visualID = 0)
+        int commandID,
+        int visualID,
+        int cadPhraseId)
     {
       if (!AgentVisualColor.IsValidCode(visualID))
         visualID = AgentVisualColor.White;
@@ -303,11 +313,33 @@ namespace ISIDA.Psychic.Automatism
       {
         foreach (var child in Tree.Children)
         {
-          var result = CheckAutomatizmTree(child, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID);
+          var result = CheckAutomatizmTree(child, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, cadPhraseId);
           if (result.Node != null)
             return result;
         }
         return (0, null);
+      }
+      finally
+      {
+        _lock.ExitReadLock();
+      }
+    }
+
+    /// <summary>
+    /// Есть ли в дереве узел с указанным <c>CadPhraseId</c> (кросс-канальная защита PLAN-4 D27).
+    /// Обход по индексу <see cref="_nodesById"/> — O(1) по числу узлов, без рекурсии по веткам.
+    /// </summary>
+    /// <param name="cadPhraseId">Искомый ID узла CadOpPhrases; 0 — «не задано», поиск не выполняется.</param>
+    /// <returns>True если узел с таким CadPhraseId существует.</returns>
+    private bool HasCadPhraseInBranch(int cadPhraseId)
+    {
+      if (cadPhraseId <= 0)
+        return false;
+
+      _lock.EnterReadLock();
+      try
+      {
+        return _nodesById.Values.Any(n => n != null && n.CadPhraseId == cadPhraseId);
       }
       finally
       {
@@ -327,11 +359,12 @@ namespace ISIDA.Psychic.Automatism
         int simbolId,
         int verbID,
         int commandID,
-        int visualID)
+        int visualID,
+        int cadPhraseId)
     {
       if (node.BaseID == baseId && node.EmotionID == emotionId &&
           node.ActivityID == activityId && toneMoodId == node.ToneMoodID &&
-          node.SimbolID == simbolId && node.VerbID == verbID && node.CommandID == commandID && node.VisualID == visualID)
+          node.SimbolID == simbolId && node.VerbID == verbID && node.CommandID == commandID && node.VisualID == visualID && node.CadPhraseId == cadPhraseId)
       {
         return (node.ID, node);
       }
@@ -341,7 +374,7 @@ namespace ISIDA.Psychic.Automatism
 
       foreach (var child in node.Children)
       {
-        var result = CheckAutomatizmTree(child, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID);
+        var result = CheckAutomatizmTree(child, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, cadPhraseId);
         if (result.Node != null)
           return result;
       }
@@ -358,9 +391,9 @@ namespace ISIDA.Psychic.Automatism
 
       try
       {
-        CreateNewAutomatizmNode(Tree, 0, -1, 0, 0, 0, 0, 0, 0, 0, false);
-        CreateNewAutomatizmNode(Tree, 0, 0, 0, 0, 0, 0, 0, 0, 0, false);
-        CreateNewAutomatizmNode(Tree, 0, 1, 0, 0, 0, 0, 0, 0, 0, false);
+        CreateNewAutomatizmNode(Tree, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, false);
+        CreateNewAutomatizmNode(Tree, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false);
+        CreateNewAutomatizmNode(Tree, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, false);
       }
       finally
       {
@@ -381,6 +414,26 @@ namespace ISIDA.Psychic.Automatism
       finally
       {
         _lock.ExitReadLock();
+      }
+    }
+
+    /// <summary>
+    /// Обновляет CadPhraseId узла (для привязки CadOp-фразы к узлу дерева).
+    /// </summary>
+    public bool SetNodeCadPhraseId(int nodeId, int cadPhraseId)
+    {
+      _lock.EnterWriteLock();
+      try
+      {
+        var node = GetNodeById(nodeId);
+        if (node == null)
+          return false;
+        node.CadPhraseId = cadPhraseId;
+        return true;
+      }
+      finally
+      {
+        _lock.ExitWriteLock();
       }
     }
 
@@ -464,6 +517,7 @@ namespace ISIDA.Psychic.Automatism
     /// <param name="verbID">ID вербального образа.</param>
     /// <param name="commandID">ID образа команды.</param>
     /// <param name="visualID">Код зрительного канала сцены (<see cref="AgentVisualColor"/>).</param>
+    /// <param name="cadPhraseId">ID узла CAD-фразы (<c>CadOpPhrases</c>, PLAN-4 D27); 0 — CAD-стимула нет.</param>
     /// <param name="isUnrecognizedPhrase">Флаг нераспознанной фразы при обходе дерева.</param>
     public int AutomatizmTreeActivation(
         int baseId,
@@ -474,6 +528,7 @@ namespace ISIDA.Psychic.Automatism
         int verbID,
         int commandID = 0,
         int visualID = 0,
+        int cadPhraseId = 0,
         bool isUnrecognizedPhrase = false)
     {
       if (_notAllowScanInTreeThisTime || AppGlobalState.EvolutionStage < 2)
@@ -492,7 +547,15 @@ namespace ISIDA.Psychic.Automatism
         _currentStepCount = 0;
         AppGlobalState.CurrentFindAtmzStepCount = _currentStepCount;
 
-        var condArr = GetActiveConditionsArr(baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID);
+        var condArr = GetActiveConditionsArr(baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, cadPhraseId);
+
+        // Кросс-канальная защита (PLAN-4 D27): CAD-стимул (cadPhraseId > 0) матчит только узлы
+        // с точным CadPhraseId > 0. Узел с CadPhraseId == 0 — «условие не задано» (wildcard) для
+        // вербальных стимулов, но CAD-стимул его игнорирует: иначе любой CAD-шаг попадал бы в
+        // вербальную ветку с совпадающим BaseID. В обратную сторону защита не нужна: у вербального
+        // стимула cadPhraseId == 0, и на уровне 8 он совпадёт только с узлами CadPhraseId == 0.
+        if (cadPhraseId > 0 && !HasCadPhraseInBranch(cadPhraseId))
+          return 0;
 
         foreach (var node in Tree.Children)
         {
@@ -572,6 +635,9 @@ namespace ISIDA.Psychic.Automatism
           case 7:
             val = child.VisualID;
             break;
+          case 8:
+            val = child.CadPhraseId;
+            break;
         }
 
         if (conditions[0] == val)
@@ -639,32 +705,36 @@ namespace ISIDA.Psychic.Automatism
       int verbID = level > 4 ? conditions[5] : 0;
       int commandID = level > 5 ? conditions[6] : 0;
       int visualID = level > 6 ? conditions[7] : 0;
+      int cadPhraseId = level > 7 ? conditions[8] : 0;
 
       switch (level)
       {
         case 0:
-          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, 0, 0, 0, 0, 0, 0, 0, true);
+          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, 0, 0, 0, 0, 0, 0, 0, 0, true);
           break;
         case 1:
-          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, 0, 0, 0, 0, 0, 0, true);
+          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, 0, 0, 0, 0, 0, 0, 0, true);
           break;
         case 2:
-          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, 0, 0, 0, 0, 0, true);
+          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, 0, 0, 0, 0, 0, 0, true);
           break;
         case 3:
-          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, toneMoodId, 0, 0, 0, 0, true);
+          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, toneMoodId, 0, 0, 0, 0, 0, true);
           break;
         case 4:
-          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, toneMoodId, simbolId, 0, 0, 0, true);
+          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, toneMoodId, simbolId, 0, 0, 0, 0, true);
           break;
         case 5:
-          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, 0, 0, true);
+          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, 0, 0, 0, true);
           break;
         case 6:
-          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, 0, true);
+          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, 0, 0, true);
           break;
         case 7:
-          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, true);
+          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, 0, true);
+          break;
+        case 8:
+          (id, _) = CreateNewAutomatizmNode(node, 0, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, cadPhraseId, true);
           break;
       }
 
@@ -677,11 +747,13 @@ namespace ISIDA.Psychic.Automatism
     }
 
     /// <summary>
-    /// Создает последовательность уровней условий
+    /// Создает последовательность уровней условий.
+    /// Девятый уровень — <c>CadPhraseId</c> (CAD-канал, PLAN-4 D27): идёт последним,
+    /// поэтому вербальные/командные стимулы с <c>cadPhraseId = 0</c> его поведение не меняют.
     /// </summary>
-    private List<int> GetActiveConditionsArr(int lev1, int lev2, int lev3, int lev4, int lev5, int lev6, int lev7, int lev8)
+    private List<int> GetActiveConditionsArr(int lev1, int lev2, int lev3, int lev4, int lev5, int lev6, int lev7, int lev8, int lev9 = 0)
     {
-      return new List<int> { lev1, lev2, lev3, lev4, lev5, lev6, lev7, lev8 };
+      return new List<int> { lev1, lev2, lev3, lev4, lev5, lev6, lev7, lev8, lev9 };
     }
 
     /// <summary>
@@ -792,6 +864,7 @@ namespace ISIDA.Psychic.Automatism
 
           int commandID = 0;
           int visualID = AgentVisualColor.White;
+          int cadPhraseId = 0;
           if (parts.Length == 9)
           {
             if (int.TryParse(parts[8].Trim(), out int parsedVisualOld))
@@ -804,19 +877,23 @@ namespace ISIDA.Psychic.Automatism
             if (int.TryParse(parts[9].Trim(), out int parsedVisual))
               visualID = AgentVisualColor.IsValidCode(parsedVisual) ? parsedVisual : AgentVisualColor.White;
           }
+          if (parts.Length >= 11)
+          {
+            int.TryParse(parts[10].Trim(), out cadPhraseId);
+          }
 
           AutomatizmNode parent = GetNodeById(parentId);
           // Восстановление родителя при «плоском» файле (у всех ParentID=0): для не-базовых узлов ищем родителя по условиям
-          if (parentId == 0 && !IsBaseBranchNode(baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID))
+          if (parentId == 0 && !IsBaseBranchNode(baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, cadPhraseId))
           {
-            var (pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis) = GetParentCondition(baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID);
-            var (_, parentNode) = FindAutomatizmTreeNodeFromCondition(pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis);
+            var (pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis, pCad) = GetParentCondition(baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, cadPhraseId);
+            var (_, parentNode) = FindAutomatizmTreeNodeFromCondition(pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis, pCad);
             if (parentNode != null)
               parent = parentNode;
           }
 
           if (parent != null)
-            CreateNewAutomatizmNode(parent, id, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, false);
+            CreateNewAutomatizmNode(parent, id, baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, cadPhraseId, false);
         }
       }
       catch (Exception ex)
@@ -829,33 +906,35 @@ namespace ISIDA.Psychic.Automatism
     /// <summary>
     /// Узел считается базовой веткой (прямой потомок корня), если задан только BaseID и он из {-1,0,1}.
     /// </summary>
-    private static bool IsBaseBranchNode(int baseId, int emotionId, int activityId, int toneMoodId, int simbolId, int verbID, int commandID, int visualID)
+    private static bool IsBaseBranchNode(int baseId, int emotionId, int activityId, int toneMoodId, int simbolId, int verbID, int commandID, int visualID, int cadPhraseId)
     {
-      return emotionId == 0 && activityId == 0 && toneMoodId == 0 && simbolId == 0 && verbID == 0 && commandID == 0 && visualID == 0
+      return emotionId == 0 && activityId == 0 && toneMoodId == 0 && simbolId == 0 && verbID == 0 && commandID == 0 && visualID == 0 && cadPhraseId == 0
           && (baseId == -1 || baseId == 0 || baseId == 1);
     }
 
     /// <summary>
     /// Возвращает условия «родительского» узла (на один уровень иерархии выше).
     /// </summary>
-    private static (int BaseID, int EmotionID, int ActivityID, int ToneMoodID, int SimbolID, int VerbID, int CommandID, int VisualID) GetParentCondition(
-        int baseId, int emotionId, int activityId, int toneMoodId, int simbolId, int verbID, int commandID, int visualID)
+    private static (int BaseID, int EmotionID, int ActivityID, int ToneMoodID, int SimbolID, int VerbID, int CommandID, int VisualID, int CadPhraseId) GetParentCondition(
+        int baseId, int emotionId, int activityId, int toneMoodId, int simbolId, int verbID, int commandID, int visualID, int cadPhraseId)
     {
+      if (cadPhraseId != 0)
+        return (baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, 0);
       if (visualID != 0)
-        return (baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, 0);
+        return (baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, 0, 0);
       if (commandID != 0)
-        return (baseId, emotionId, activityId, toneMoodId, simbolId, verbID, 0, 0);
+        return (baseId, emotionId, activityId, toneMoodId, simbolId, verbID, 0, 0, 0);
       if (verbID != 0)
-        return (baseId, emotionId, activityId, toneMoodId, simbolId, 0, 0, 0);
+        return (baseId, emotionId, activityId, toneMoodId, simbolId, 0, 0, 0, 0);
       if (simbolId != 0)
-        return (baseId, emotionId, activityId, toneMoodId, 0, 0, 0, 0);
+        return (baseId, emotionId, activityId, toneMoodId, 0, 0, 0, 0, 0);
       if (toneMoodId != 0)
-        return (baseId, emotionId, activityId, 0, 0, 0, 0, 0);
+        return (baseId, emotionId, activityId, 0, 0, 0, 0, 0, 0);
       if (activityId != 0)
-        return (baseId, emotionId, 0, 0, 0, 0, 0, 0);
+        return (baseId, emotionId, 0, 0, 0, 0, 0, 0, 0);
       if (emotionId != 0)
-        return (baseId, 0, 0, 0, 0, 0, 0, 0);
-      return (baseId, 0, 0, 0, 0, 0, 0, 0);
+        return (baseId, 0, 0, 0, 0, 0, 0, 0, 0);
+      return (baseId, 0, 0, 0, 0, 0, 0, 0, 0);
     }
 
     /// <summary>
@@ -885,7 +964,7 @@ namespace ISIDA.Psychic.Automatism
         return lines;
 
       lines.Add($"{node.ID}|{node.ParentID}|{node.BaseID}|{node.EmotionID}|" +
-                $"{node.ActivityID}|{node.ToneMoodID}|{node.SimbolID}|{node.VerbID}|{node.CommandID}|{node.VisualID}");
+                $"{node.ActivityID}|{node.ToneMoodID}|{node.SimbolID}|{node.VerbID}|{node.CommandID}|{node.VisualID}|{node.CadPhraseId}");
 
       foreach (var child in node.Children)
       {

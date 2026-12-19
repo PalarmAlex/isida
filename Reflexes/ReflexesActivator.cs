@@ -509,7 +509,8 @@ namespace ISIDA.Reflexes
             _influenceActions.LastAppliedCommandPatternIdList,
             toneId,
             moodId,
-            _influenceActions.LastAppliedVisualColorId);
+            _influenceActions.LastAppliedVisualColorId,
+            _influenceActions.LastAppliedCadPhraseId);
         if (psychicBlocked)
         {
           Logger.Info("Рефлекс заблокирован психикой");

@@ -566,8 +566,8 @@ namespace ISIDA.Psychic.Automatism
       int firstSimbol = GetFirstSymbol(stimulus);
       int verbId = CreateVerbalImage(stimulus, firstSimbol, phraseId, toneId, moodId);
 
-      // Найти или создать узел с учётом иерархии (база → эмоция → activity → toneMood → simbol → verb → command → visual)
-      return FindOrCreateTreeNodeByCondition(baseId, emotionId, activityId, toneMoodId, firstSimbol, verbId, 0, 0);
+      // Найти или создать узел с учётом иерархии (база → эмоция → activity → toneMood → simbol → verb → command → visual → cad)
+      return FindOrCreateTreeNodeByCondition(baseId, emotionId, activityId, toneMoodId, firstSimbol, verbId, 0, 0, 0);
     }
 
     /// <summary>
@@ -581,6 +581,7 @@ namespace ISIDA.Psychic.Automatism
     /// <param name="verbId">ID вербального образа.</param>
     /// <param name="commandId">ID образа команды.</param>
     /// <param name="visualId">Код зрительного канала (<see cref="ISIDA.Reflexes.AgentVisualColor"/>); для загрузки цепочек из файла — 0.</param>
+    /// <param name="cadPhraseId">ID узла CadOpPhrases; для загрузки цепочек из файла — 0.</param>
     private int FindOrCreateTreeNodeByCondition(
         int baseId,
         int emotionId,
@@ -589,14 +590,15 @@ namespace ISIDA.Psychic.Automatism
         int simbolId,
         int verbId,
         int commandId,
-        int visualId)
+        int visualId,
+        int cadPhraseId)
     {
       var existing = _treeSystem.FindAutomatizmTreeNodeFromCondition(
-          baseId, emotionId, activityId, toneMoodId, simbolId, verbId, commandId, visualId);
+          baseId, emotionId, activityId, toneMoodId, simbolId, verbId, commandId, visualId, cadPhraseId);
       if (existing.Node != null)
         return existing.Id;
 
-      AutomatizmNode parentNode = GetParentNodeForCondition(baseId, emotionId, activityId, toneMoodId, simbolId, verbId, commandId, visualId);
+      AutomatizmNode parentNode = GetParentNodeForCondition(baseId, emotionId, activityId, toneMoodId, simbolId, verbId, commandId, visualId, cadPhraseId);
       if (parentNode == null)
         return 0;
 
@@ -611,6 +613,7 @@ namespace ISIDA.Psychic.Automatism
           verbId,
           commandId,
           visualId,
+          cadPhraseId,
           true);
 
       return newNodeId;
@@ -628,12 +631,13 @@ namespace ISIDA.Psychic.Automatism
         int simbolId,
         int verbId,
         int commandId,
-        int visualId)
+        int visualId,
+        int cadPhraseId)
     {
-      var (pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis) = GetParentCondition(baseId, emotionId, activityId, toneMoodId, simbolId, verbId, commandId, visualId);
+      var (pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis, pCad) = GetParentCondition(baseId, emotionId, activityId, toneMoodId, simbolId, verbId, commandId, visualId, cadPhraseId);
 
       // Родитель — базовая ветка (прямой потомок корня)
-      if (IsBaseBranchCondition(pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis))
+      if (IsBaseBranchCondition(pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis, pCad))
       {
         foreach (var child in _treeSystem.Tree.Children)
         {
@@ -645,37 +649,39 @@ namespace ISIDA.Psychic.Automatism
       }
 
       // Родитель — промежуточный узел; находим или создаём его
-      int parentId = FindOrCreateTreeNodeByCondition(pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis);
+      int parentId = FindOrCreateTreeNodeByCondition(pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis, pCad);
       if (parentId <= 0)
         return null;
 
       return _treeSystem.GetNodeById(parentId);
     }
 
-    private static bool IsBaseBranchCondition(int baseId, int emotionId, int activityId, int toneMoodId, int simbolId, int verbId, int commandId, int visualId)
+    private static bool IsBaseBranchCondition(int baseId, int emotionId, int activityId, int toneMoodId, int simbolId, int verbId, int commandId, int visualId, int cadPhraseId)
     {
-      return emotionId == 0 && activityId == 0 && toneMoodId == 0 && simbolId == 0 && verbId == 0 && commandId == 0 && visualId == 0
+      return emotionId == 0 && activityId == 0 && toneMoodId == 0 && simbolId == 0 && verbId == 0 && commandId == 0 && visualId == 0 && cadPhraseId == 0
           && (baseId == -1 || baseId == 0 || baseId == 1);
     }
 
-    private static (int BaseID, int EmotionID, int ActivityID, int ToneMoodID, int SimbolID, int VerbID, int CommandID, int VisualID) GetParentCondition(
-        int baseId, int emotionId, int activityId, int toneMoodId, int simbolId, int verbId, int commandId, int visualId)
+    private static (int BaseID, int EmotionID, int ActivityID, int ToneMoodID, int SimbolID, int VerbID, int CommandID, int VisualID, int CadPhraseId) GetParentCondition(
+        int baseId, int emotionId, int activityId, int toneMoodId, int simbolId, int verbId, int commandId, int visualId, int cadPhraseId)
     {
+      if (cadPhraseId != 0)
+        return (baseId, emotionId, activityId, toneMoodId, simbolId, verbId, commandId, visualId, 0);
       if (visualId != 0)
-        return (baseId, emotionId, activityId, toneMoodId, simbolId, verbId, commandId, 0);
+        return (baseId, emotionId, activityId, toneMoodId, simbolId, verbId, commandId, 0, 0);
       if (commandId != 0)
-        return (baseId, emotionId, activityId, toneMoodId, simbolId, verbId, 0, 0);
+        return (baseId, emotionId, activityId, toneMoodId, simbolId, verbId, 0, 0, 0);
       if (verbId != 0)
-        return (baseId, emotionId, activityId, toneMoodId, simbolId, 0, 0, 0);
+        return (baseId, emotionId, activityId, toneMoodId, simbolId, 0, 0, 0, 0);
       if (simbolId != 0)
-        return (baseId, emotionId, activityId, toneMoodId, 0, 0, 0, 0);
+        return (baseId, emotionId, activityId, toneMoodId, 0, 0, 0, 0, 0);
       if (toneMoodId != 0)
-        return (baseId, emotionId, activityId, 0, 0, 0, 0, 0);
+        return (baseId, emotionId, activityId, 0, 0, 0, 0, 0, 0);
       if (activityId != 0)
-        return (baseId, emotionId, 0, 0, 0, 0, 0, 0);
+        return (baseId, emotionId, 0, 0, 0, 0, 0, 0, 0);
       if (emotionId != 0)
-        return (baseId, 0, 0, 0, 0, 0, 0, 0);
-      return (baseId, 0, 0, 0, 0, 0, 0, 0);
+        return (baseId, 0, 0, 0, 0, 0, 0, 0, 0);
+      return (baseId, 0, 0, 0, 0, 0, 0, 0, 0);
     }
 
     private static List<string> ParseStimuliLine(string line)

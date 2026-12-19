@@ -359,7 +359,7 @@ namespace Isida.Tests
       var (id, node) = AutomatizmTree.CreateNewAutomatizmNode(
           AutomatizmTree.Tree, id: 0, baseId: baseId, emotionId: 1,
           activityId: 0, toneMoodId: 0, simbolId: 0, verbID: 0,
-          commandID: 0, visualID: 0, checkUnicum: true);
+          commandID: 0, visualID: 0, cadPhraseId: 0, checkUnicum: true);
 
       Assert.True(id > 0, "узел дерева не создан");
       Assert.NotNull(node);
@@ -373,11 +373,11 @@ namespace Isida.Tests
       var (createdId, _) = AutomatizmTree.CreateNewAutomatizmNode(
           AutomatizmTree.Tree, id: 0, baseId: baseId, emotionId: 1,
           activityId: 0, toneMoodId: 0, simbolId: 0, verbID: 0,
-          commandID: 0, visualID: 0, checkUnicum: true);
+          commandID: 0, visualID: 0, cadPhraseId: 0, checkUnicum: true);
 
       var (foundId, foundNode) = AutomatizmTree.FindAutomatizmTreeNodeFromCondition(
           baseId, emotionId: 1, activityId: 0, toneMoodId: 0,
-          simbolId: 0, verbID: 0, commandID: 0, visualID: 0);
+          simbolId: 0, verbID: 0, commandID: 0, visualID: 0, cadPhraseId: 0);
 
       Assert.Equal(createdId, foundId);
       Assert.NotNull(foundNode);
@@ -391,11 +391,11 @@ namespace Isida.Tests
       var (id1, _) = AutomatizmTree.CreateNewAutomatizmNode(
           AutomatizmTree.Tree, id: 0, baseId: baseId, emotionId: 1,
           activityId: 0, toneMoodId: 0, simbolId: 0, verbID: 0,
-          commandID: 0, visualID: 0, checkUnicum: true);
+          commandID: 0, visualID: 0, cadPhraseId: 0, checkUnicum: true);
       var (id2, _) = AutomatizmTree.CreateNewAutomatizmNode(
           AutomatizmTree.Tree, id: 0, baseId: baseId, emotionId: 1,
           activityId: 0, toneMoodId: 0, simbolId: 0, verbID: 0,
-          commandID: 0, visualID: 0, checkUnicum: true);
+          commandID: 0, visualID: 0, cadPhraseId: 0, checkUnicum: true);
 
       Assert.Equal(id1, id2);
     }

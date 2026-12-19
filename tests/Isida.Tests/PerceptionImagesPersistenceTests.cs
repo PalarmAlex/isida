@@ -188,6 +188,92 @@ namespace Isida.Tests
       Assert.Single(Images.GetAllPerceptionImagesList());
     }
 
+    // ---------- Tolerance: файл предыдущей версии (6 колонок, без CadPhraseId) ----------
+
+    [Fact]
+    public void Load_SixFieldRow_NoCadPhraseColumn_LoadsWithoutMigration()
+    {
+      // Формат до фазы C (PLAN-4 D21): ID|actions|phrases|commands|color|channel —
+      // CadPhraseId не записывался вовсе. Файл обязан загрузиться без миграции,
+      // а CadPhraseId остаться нулевым (Legacy-канал, не CAD).
+      WritePerceptionImagesFile(
+          "# header",
+          "1|10|||1|0",   // Legacy: канал=0, CAD-фразы нет
+          "2|||542|1|2"); // CadOps-образ предыдущей версии: канал=2, CadPhraseId отсутствует
+
+      ReloadPerceptionImages();
+
+      var byId = Images.GetAllPerceptionImagesList().ToDictionary(x => x.Id);
+
+      Assert.Equal(0, byId[1].ChannelId);
+      Assert.Equal(0, byId[1].CadPhraseId);
+
+      // Канал прочитан, но CadPhraseId добился нуля — не «мусором» из соседней колонки.
+      Assert.Equal(2, byId[2].ChannelId);
+      Assert.Equal(0, byId[2].CadPhraseId);
+      Assert.Equal(new List<int> { 542 }, byId[2].CommandPatternIdList);
+    }
+
+    [Fact]
+    public void Load_SevenFieldRow_ReadsCadPhraseId()
+    {
+      // Текущий формат (фаза C): седьмая колонка — CadPhraseId.
+      WritePerceptionImagesFile("# header", "1||||0|2|4");
+
+      ReloadPerceptionImages();
+
+      var img = Images.GetAllPerceptionImagesList().Single();
+      Assert.Equal(2, img.ChannelId);
+      Assert.Equal(4, img.CadPhraseId);
+      Assert.Empty(img.PhraseIdList);
+    }
+
+    [Fact]
+    public void Load_SixFieldRow_ThenAddCadImage_BothCoexist()
+    {
+      // Смешанный каталог: строка старой версии и новый CAD-образ с тем же ChannelId.
+      // Дедуп обязан различать их по CadPhraseId (0 против 4), иначе старый CAD-образ
+      // «поглотил» бы новый и фраза не собралась.
+      WritePerceptionImagesFile("# header", "1||||0|2|0", "2||||0|2|4");
+
+      ReloadPerceptionImages();
+
+      Assert.Equal(2, Images.GetAllPerceptionImagesList().Count);
+
+      int cadId = Images.AddPerceptionImage(
+          new List<int>(), new List<int>(), 0, null, 2, cadPhraseId: 4);
+
+      Assert.Equal(2, cadId);
+      Assert.Equal(2, Images.GetAllPerceptionImagesList().Count);
+    }
+
+    [Fact]
+    public void Load_SevenFieldRoundTrip_PreservesCadPhraseId()
+    {
+      // Round-trip: сохранённый CAD-образ после выгрузки из памяти и повторной загрузки
+      // обязан вернуть тот же id и тот же CadPhraseId — иначе дедуп начнёт плодить дубли.
+      // CadPhraseId берётся «свободным»: в полном прогоне фикстура может уже содержать
+      // образы, созданные другими тестами, поэтому конкретное значение не assumируется.
+      int cadPhraseId = Engine.NextSeed();
+
+      int first = Images.AddPerceptionImage(
+          new List<int>(), new List<int>(), 0, null, 2, cadPhraseId: cadPhraseId);
+
+      // Явное сохранение: автосейва у системы нет, персистентность живёт в SaveAll/Dispose —
+      // это тот же путь, что при закрытии движка.
+      Images.SaveAll();
+
+      ReloadPerceptionImages();
+
+      var img = Images.GetAllPerceptionImagesList().Single(x => x.Id == first);
+      Assert.Equal(cadPhraseId, img.CadPhraseId);
+      Assert.Equal(2, img.ChannelId);
+
+      int again = Images.AddPerceptionImage(
+          new List<int>(), new List<int>(), 0, null, 2, cadPhraseId: cadPhraseId);
+      Assert.Equal(first, again);
+    }
+
     /// <summary>Перезаписывает PerceptionImages.dat указанными строками (шапку передаёт вызывающий).</summary>
     private void WritePerceptionImagesFile(params string[] lines)
     {
