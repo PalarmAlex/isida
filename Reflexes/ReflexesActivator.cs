@@ -182,6 +182,7 @@ namespace ISIDA.Reflexes
 
     private int _activatedPulsCount = 0;                // номер текущего пульса (блокирует ActiveFromConditionChange и ProcessReflexPulse)
     private int _activatedFromPhrasePulse = 0;          // пульс последней активации по CS-пути (фраза/цвет) — не блокирует US-путь
+    private int _lastPhraseStimulusSeq = -1;            // последовательность стимула, обработанного по CS-пути (гейт «тот же стимул», случай 125 / E187)
     private int _activatedFromActionPulse = 0;           // пульс последней активации по US-пути (действие) — не блокирует CS-путь
     private int _reflexActionDuration = 0;              // время удержания действия рефлекса (в пульсах) для визуализации
     private int _weitPulceCount = 0;
@@ -440,9 +441,13 @@ namespace ISIDA.Reflexes
           // Условие по фразовому пульсу защищает от двойного счёта: канал фразы/команды
           // (InfluenceActionSystem поднимает PhraseStimulusActivated раньше
           // TriggerStimulusActivated) уже записал этот стимул как CS через pending-механизм.
+          // Сверяем не только пульс, но и последовательность стимула (случай 125 / E187):
+          // в одном пульсе может пройти несколько разных стимулов — нейтральное предъявление
+          // второго не должно зависеть от того, что первый уже был обработан CS-путём.
           if (_activeCurReflexTriggerStimulusID > 0
               && !_isChainActive
-              && _activatedFromPhrasePulse != pulseCount)
+              && !(_activatedFromPhrasePulse == pulseCount
+                   && _lastPhraseStimulusSeq == _influenceActions.LastAppliedStimulusSequence))
           {
             _reflexFormationService.RegisterNeutralPresentation(
                 _activeCurReflexTriggerStimulusID,
@@ -468,11 +473,30 @@ namespace ISIDA.Reflexes
       int moodId,
       bool authoritativeMode = false)
     {
-      if (_activatedFromPhrasePulse == pulseCount || _isSleeping) return;
+      // Гейт «тот же стимул, а не тот же пульс» (случай 125 / E187): нажатие «Послать» поднимает
+      // PhraseStimulusActivated и для CAD-стимула, и для командного/вербального стимула. Если
+      // в том же пульсе уже прошёл другой стимул (idle-флушер командного буфера), гейт по пульсу
+      // молча отбрасывал CAD-стимул и живой сдвиг не создавался. Сравниваем последовательность
+      // вызовов ApplyMultipleInfluenceActions: новому стимулу — новая обработка, тому же — отказ.
+      int currentStimulusSeq = _influenceActions != null ? _influenceActions.LastAppliedStimulusSequence : 0;
+      bool sameStimulusActivated = _activatedFromPhrasePulse == pulseCount
+          && _lastPhraseStimulusSeq == currentStimulusSeq;
+
+      // Диагностика CAD-канала (PLAN-4 фаза D): видно, если CAD-стимул всё же отброшен гейтом.
+      int diagCadPhraseId = _influenceActions != null ? _influenceActions.LastAppliedCadPhraseId : 0;
+      if (diagCadPhraseId > 0 && (sameStimulusActivated || _isSleeping))
+      {
+        Logger.Info($"CAD-стимул cadPhraseId={diagCadPhraseId} отброшен: " +
+            $"pulse={pulseCount}, lastPhrasePulse={_activatedFromPhrasePulse}, " +
+            $"seq={currentStimulusSeq}, lastSeq={_lastPhraseStimulusSeq}, sleeping={_isSleeping}");
+      }
+
+      if (sameStimulusActivated || _isSleeping) return;
 
       try
       {
         _activatedFromPhrasePulse = pulseCount;
+        _lastPhraseStimulusSeq = currentStimulusSeq;
         _activatedPulsCount = pulseCount;
         _weitPulceCount = pulseCount;
         UpdateCurrentStates();
@@ -1754,6 +1778,7 @@ namespace ISIDA.Reflexes
         _activeConditionReflexID = 0;
         _activatedPulsCount = 0;
         _activatedFromPhrasePulse = 0;
+        _lastPhraseStimulusSeq = -1;
         _activatedFromActionPulse = 0;
         _influenceActions.ActiveCurTriggerStimulusID = 0;
         _influenceActions.ActiveCurReflexTriggerStimulusID = 0;

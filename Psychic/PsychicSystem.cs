@@ -690,6 +690,16 @@ namespace ISIDA.Psychic
 
       WriteStimulusShortLog(actionIdList, phraseIdList, commandPatternIdList, visualColorId, toneId, moodId);
 
+      // Диагностика CAD-канала (PLAN-4 фаза D): виден сам факт прихода CAD-стимула и то,
+      // что он отброшен ранним гейтом стадии (стадия 2 — только образы, D21).
+      if (cadId > 0)
+      {
+        Logger.Info($"CAD-стимул в SensorActivation: cadId={cadId}, тип={activationType}, " +
+            $"пульс={PulseCount}, стадия={AppGlobalState.EvolutionStage}");
+        if (AppGlobalState.EvolutionStage < 2)
+          Logger.Info($"CAD-стимул cadId={cadId} отброшен: стадия {AppGlobalState.EvolutionStage} < 2");
+      }
+
       if (AppGlobalState.EvolutionStage < 2)
         return false;
 
@@ -774,6 +784,46 @@ namespace ISIDA.Psychic
             commandIdForTree,
             visualColorId,
             cadId);
+
+        // D22 (стадия 3): живой сдвиг — на CAD-стимуле при существующем предыдущем образе
+        // создаётся автоматизм «контекст prev-образа → рецепт текущего шага». Строго после
+        // активации (активация не должна зависеть от нового сдвига) и только на стадии 3:
+        // стадия 2 — только образы (D21), 4+ — другой контур (TryCreateTeachingShiftAutomatizm).
+        if (cadId > 0)
+        {
+          int prevCadOpImageId = _influenceActionSystem?.LastAppliedPrevCadOpImageId ?? 0;
+          int cadStepRecipeImageId = _influenceActionSystem?.LastAppliedCadStepRecipeImageId ?? 0;
+
+          // Диагностика: активация по CAD-стимулу и состав контекста сдвига — без этого
+          // «сдвига нет в логе» не отличить от «CAD-стимул не дошёл» (случай 123 / E185).
+          Logger.Info($"CAD-стимул cadId={cadId}: активирован узел={automatizmNodeId}, " +
+              $"стадия={AppGlobalState.EvolutionStage}, prevCadOpImageId={prevCadOpImageId}, " +
+              $"cadStepRecipeImageId={cadStepRecipeImageId}, base={currentBaseId}, " +
+              $"emotion={currentEmotionId}, toneMood={toneMood}, цвет={visualColorId}");
+
+          if (AppGlobalState.EvolutionStage == 3 && _influenceActionSystem != null)
+          {
+            if (prevCadOpImageId > 0 && cadStepRecipeImageId > 0)
+            {
+              // Цвет — тот же, что ушёл в активацию (уровень VisualID в 9 условиях): иначе
+              // узел сдвига не совпадёт с узлом активации и сдвиг останется недостижимым (E186).
+              _automatizmSystem.CreateShiftAutomatizmWithContext(
+                  prevCadOpImageId,
+                  cadStepRecipeImageId,
+                  AppGlobalState.EvolutionStage,
+                  currentBaseId,
+                  currentEmotionId,
+                  toneMood,
+                  visualColorId);
+            }
+            else
+            {
+              Logger.Info($"CAD-стимул cadId={cadId}: сдвиг не создан — контекст неполный " +
+                  $"(prevCadOpImageId={prevCadOpImageId}, cadStepRecipeImageId={cadStepRecipeImageId})");
+            }
+          }
+        }
+
         bool deferredOperatorEvalScheduledThisStimulus = false;
 
         if (_understandingTreeSystem != null && _problemTreeSystem != null && automatizmNodeId > 0)

@@ -1,4 +1,5 @@
 using ISIDA.Common;
+using ISIDA.Reflexes;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -422,6 +423,144 @@ namespace ISIDA.Psychic.Automatism
 
       return id;
     }
+
+    #region Живой сдвиг стадии 3 (PLAN-4 D22)
+
+    private AutomatizmTreeSystem _automatizmTreeSystem;
+    private PerceptionImagesSystem _perceptionImagesSystem;
+
+    /// <summary>
+    /// Вторичная инициализация системы автоматизмов для живого сдвига (PLAN-4 D22):
+    /// дерево автоматизмов и образы восприятия. Вызывается из <c>IsidaEngine</c> после
+    /// инициализации обеих систем (AGENTS.md: без <c>*.Instance</c> внутри логики).
+    /// </summary>
+    /// <param name="automatizmTreeSystem">Дерево автоматизмов; <c>null</c> — живые сдвиги отключены.</param>
+    /// <param name="perceptionImagesSystem">Система образов восприятия; <c>null</c> — живые сдвиги отключены.</param>
+    public static void InitializeWithCadShift(
+        AutomatizmTreeSystem automatizmTreeSystem,
+        PerceptionImagesSystem perceptionImagesSystem)
+    {
+      if (_instance == null)
+        throw new InvalidOperationException("AutomatizmSystem должен быть инициализирован перед вызовом InitializeWithCadShift");
+
+      _instance.SetCadShiftDependencies(automatizmTreeSystem, perceptionImagesSystem);
+    }
+
+    /// <summary>
+    /// Устанавливает зависимости живого сдвига (дерево и образы восприятия).
+    /// </summary>
+    /// <param name="automatizmTreeSystem">Дерево автоматизмов.</param>
+    /// <param name="perceptionImagesSystem">Система образов восприятия.</param>
+    private void SetCadShiftDependencies(
+        AutomatizmTreeSystem automatizmTreeSystem,
+        PerceptionImagesSystem perceptionImagesSystem)
+    {
+      if (automatizmTreeSystem == null || perceptionImagesSystem == null)
+        return;
+
+      _automatizmTreeSystem = automatizmTreeSystem;
+      _perceptionImagesSystem = perceptionImagesSystem;
+    }
+
+    /// <summary>
+    /// Создаёт живой сдвиг стадии 3 (PLAN-4 D22): автоматизм «контекст prev-образа → рецепт
+    /// текущего шага». Контекст условий читается из образа восприятия
+    /// <paramref name="prevPerceptionImageId"/> (в первую очередь <c>CadPhraseId</c>), остальные
+    /// уровни условий приходят параметрами — их вычисляет активация
+    /// (<c>PsychicSystem.SensorActivation</c>) тем же преобразованием, которым строится
+    /// вектор условий стимула, иначе кросс-канальный гейт <c>HasCadPhraseInBranch</c> не пропустит матчинг.
+    /// </summary>
+    /// <param name="prevPerceptionImageId">ID предыдущего CadOps-образа; 0 — отказ.</param>
+    /// <param name="currentActionsImageId">ID образа действий — рецепт текущего шага; 0 — отказ.</param>
+    /// <param name="evolutionStage">Стадия эволюции; &lt; 2 — отказ (стадия 2 — только образы, D21).</param>
+    /// <param name="baseId">Базовое состояние (как при активации стимула).</param>
+    /// <param name="emotionId">ID образа эмоций (как при активации стимула).</param>
+    /// <param name="toneMoodId">ID тона и настроения (как при активации стимула).</param>
+    /// <param name="visualColorId">
+    /// Код зрительного канала стимула (как при активации): у CAD-стимула это цвет активного документа
+    /// SolidWorks. Уровень VisualID входит в 9 условий матчинга, поэтому узел сдвига обязан нести
+    /// тот же цвет, что и стимул, иначе он недостижим для активации (случай 124 / E186).
+    /// </param>
+    /// <returns>ID созданного (или уже существующего) автоматизма; 0 — если автоматизм не создан.</returns>
+    /// <remarks>
+    /// Узел ветки создаётся/находится по 9 условиям с <c>cadPhraseId = prev.CadPhraseId</c> и
+    /// <c>visualID = visualColorId</c> (уровни activity/simbol/verb/command — нулевые:
+    /// CAD-стимул этих модальностей не несёт).
+    /// Роль <c>Shift</c> задаёт стадийную полезность/надёжность (<see cref="AutomatizmConsolidationService"/>).
+    /// Дубликаты не отсеиваются (<c>checkUnicum: false</c>) — повторное «Послать» с тем же контекстом
+    /// обязано вернуть новый сдвиг, иначе обучение не накапливается.
+    /// </remarks>
+    public int CreateShiftAutomatizmWithContext(
+        int prevPerceptionImageId,
+        int currentActionsImageId,
+        int evolutionStage,
+        int baseId,
+        int emotionId,
+        int toneMoodId,
+        int visualColorId = AgentVisualColor.White)
+    {
+      if (prevPerceptionImageId <= 0 || currentActionsImageId <= 0)
+        return 0;
+
+      if (evolutionStage < 2)
+      {
+        Logger.Info($"CreateShiftAutomatizmWithContext: пропущен (стадия {evolutionStage} < 2) " +
+            $"prevPerceptionImageId={prevPerceptionImageId}, currentActionsImageId={currentActionsImageId}");
+        return 0;
+      }
+
+      if (_automatizmTreeSystem == null || _perceptionImagesSystem == null)
+      {
+        Logger.Warning("CreateShiftAutomatizmWithContext: зависимости живого сдвига не установлены");
+        return 0;
+      }
+
+      var prevImage = _perceptionImagesSystem.GetPerceptionImageById(prevPerceptionImageId);
+      if (prevImage == null)
+      {
+        Logger.Info($"CreateShiftAutomatizmWithContext: пропущен (prev-образ не найден) " +
+            $"prevPerceptionImageId={prevPerceptionImageId}");
+        return 0;
+      }
+
+      int cadPhraseId = prevImage.CadPhraseId;
+      if (cadPhraseId <= 0)
+      {
+        Logger.Info($"CreateShiftAutomatizmWithContext: пропущен (prev-образ без CadPhraseId) " +
+            $"prevPerceptionImageId={prevPerceptionImageId}");
+        return 0;
+      }
+
+      // Ветку ищем по тому же вектору условий, что кладёт активация (включая цвет документа),
+      // иначе сдвиг повесится на «свой» узел, а активация пойдёт по другой ветке (случай 124 / E186).
+      if (!AgentVisualColor.IsValidCode(visualColorId))
+        visualColorId = AgentVisualColor.White;
+
+      int nodeId = _automatizmTreeSystem.FindOrCreateNodeByCondition(
+          baseId, emotionId, 0, toneMoodId, 0, 0, 0, visualColorId, cadPhraseId);
+      if (nodeId <= 0)
+      {
+        Logger.Info($"CreateShiftAutomatizmWithContext: пропущен (узел не создан) cadPhraseId={cadPhraseId}");
+        return 0;
+      }
+
+      var (id, automatizm) = CreateNewAutomatizm(
+          nodeId,
+          currentActionsImageId,
+          checkUnicum: false,
+          AutomatizmConsolidationService.AutomatizmCreationRole.Shift);
+
+      if (automatizm == null)
+        return 0;
+
+      Logger.Info($"CreateShiftAutomatizmWithContext: сдвиг Id={id} на узле {nodeId} " +
+          $"(cadPhraseId={cadPhraseId}, образ={currentActionsImageId}, стадия={evolutionStage}, " +
+          $"цвет={visualColorId}, полезность={automatizm.Usefulness})");
+
+      return id;
+    }
+
+    #endregion
 
     /// <summary>
     /// Создает дубликат автоматизма

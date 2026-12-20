@@ -449,6 +449,34 @@ namespace ISIDA.Actions
     public int LastAppliedCadPhraseId { get; private set; }
 
     /// <summary>
+    /// ID предыдущего CadOps-образа восприятия, применённый в последнем
+    /// <see cref="ApplyMultipleInfluenceActions"/> (PLAN-4 D22, живой сдвиг стадии 3).
+    /// Нужен, чтобы на «Послать» создать сдвиг «контекст prev-образа → рецепт текущего шага».
+    /// 0 — предыдущего образа нет (первый пуш) или стимул не CadOps (дедуп).
+    /// </summary>
+    public int LastAppliedPrevCadOpImageId { get; private set; }
+
+    /// <summary>
+    /// ID образа действий — рецепт текущего шага CadOps-сессии, применённый в последнем
+    /// <see cref="ApplyMultipleInfluenceActions"/> (PLAN-4 D22, живой сдвиг стадии 3).
+    /// Мотор сдвига: движок не строит рецепт сам (сегментация CAD-сессии — зона хоста).
+    /// 0 — рецепт не передан.
+    /// </summary>
+    public int LastAppliedCadStepRecipeImageId { get; private set; }
+
+    /// <summary>
+    /// Монотонная последовательность применённых стимулов: увеличивается на каждый
+    /// <see cref="ApplyMultipleInfluenceActions"/>. Нужна, чтобы отличать повторную
+    /// активацию того же стимула от нового стимула в том же пульсе (случай 125 / E187):
+    /// гейт «один фразовый стимул на пульс» отбрасывал CAD-стимул нажатия «Послать»,
+    /// если в том же пульсе уже прошёл командный стимул idle-флушера.
+    /// </summary>
+    public int LastAppliedStimulusSequence { get; private set; }
+
+    /// <summary>Счётчик последовательности стимулов (см. <see cref="LastAppliedStimulusSequence"/>).</summary>
+    private int _appliedStimulusSequence;
+
+    /// <summary>
     /// Текущий ID частичного образа сочетаний пусковых стимулов: только действия.
     /// Используется как стимул б/у рефлексов
     /// </summary>
@@ -471,6 +499,14 @@ namespace ISIDA.Actions
     /// 0 — CAD-стимула нет. В образ восприятия <b>не</b> попадает: CAD-ID живёт в отдельном поле
     /// <c>CadPhraseId</c> (D21), а <c>phraseIdList</c> остаётся чисто вербальным.
     /// </param>
+    /// <param name="prevCadOpImageId">
+    /// ID предыдущего CadOps-образа восприятия для живого сдвига стадии 3 (PLAN-4 D22);
+    /// 0 — предыдущего образа нет или стимул не CadOps (в т.ч. дедуп).
+    /// </param>
+    /// <param name="cadStepRecipeImageId">
+    /// ID образа действий — рецепт текущего шага CadOps-сессии для живого сдвига (PLAN-4 D22);
+    /// 0 — рецепт не передан.
+    /// </param>
     /// <returns>Признак успеха и текст сообщения об ошибках при частичном применении.</returns>
     public (bool Success, string ErrorMessage) ApplyMultipleInfluenceActions(
         List<int> actionIdList,
@@ -481,7 +517,9 @@ namespace ISIDA.Actions
         int moodId = 0,
         int visualColorId = 0,
         bool emergencyOverride = false,
-        int cadPhraseId = 0)
+        int cadPhraseId = 0,
+        int prevCadOpImageId = 0,
+        int cadStepRecipeImageId = 0)
     {
       string errorMessage = string.Empty;
 
@@ -515,6 +553,12 @@ namespace ISIDA.Actions
         LastAppliedVisualColorId = visualColorId;
         LastAppliedCommandPatternIdList = commandPatternIdList?.ToList() ?? new List<int>();
         LastAppliedCadPhraseId = cadPhraseId;
+        LastAppliedPrevCadOpImageId = prevCadOpImageId;
+        LastAppliedCadStepRecipeImageId = cadStepRecipeImageId;
+        // Новый стимул — новая последовательность: потребители (ReflexesActivator) отличают
+        // его от повторной активации того же стимула в том же пульсе (случай 125 / E187).
+        _appliedStimulusSequence++;
+        LastAppliedStimulusSequence = _appliedStimulusSequence;
         var operatorStimulusIds = FilterOperatorStimulusActionIds(actionIdList);
         ActiveCurTriggerStimulusID = CreatePerceptionImage(
             operatorStimulusIds,

@@ -326,6 +326,112 @@ namespace ISIDA.Psychic.Automatism
     }
 
     /// <summary>
+    /// Находит конечный узел по полному вектору условий или создаёт его вместе с цепочкой родителей.
+    /// </summary>
+    /// <param name="baseId">Базовое состояние (-1 / 0 / 1).</param>
+    /// <param name="emotionId">ID образа эмоций.</param>
+    /// <param name="activityId">ID образа действий.</param>
+    /// <param name="toneMoodId">ID тона и настроения.</param>
+    /// <param name="simbolId">ID первого символа фразы.</param>
+    /// <param name="verbID">ID вербального образа.</param>
+    /// <param name="commandID">ID образа команды.</param>
+    /// <param name="visualID">Код зрительного канала (<see cref="AgentVisualColor"/>).</param>
+    /// <param name="cadPhraseId">ID узла CadOpPhrases (Cad-канал).</param>
+    /// <returns>ID найденного или созданного узла; 0 — узел не создан.</returns>
+    /// <remarks>
+    /// Родительский путь строится по уровням иерархии (база → эмоция → activity → toneMood →
+    /// simbol → verb → command → visual → cad): на каждом уровне обнуляется старший ненулевой
+    /// уровень условий. Промежуточные узлы создаются рекурсивно; корнем служит базовая ветка
+    /// (<c>BaseID</c> ∈ {-1, 0, 1} при остальных нулевых условиях).
+    /// </remarks>
+    public int FindOrCreateNodeByCondition(
+        int baseId,
+        int emotionId,
+        int activityId,
+        int toneMoodId,
+        int simbolId,
+        int verbID,
+        int commandID,
+        int visualID,
+        int cadPhraseId)
+    {
+      var existing = FindAutomatizmTreeNodeFromCondition(
+          baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, cadPhraseId);
+      if (existing.Node != null)
+        return existing.Id;
+
+      AutomatizmNode parentNode = GetParentNodeForCondition(
+          baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, cadPhraseId);
+      if (parentNode == null)
+        return 0;
+
+      var (newNodeId, _) = CreateNewAutomatizmNode(
+          parentNode,
+          0,
+          baseId,
+          emotionId,
+          activityId,
+          toneMoodId,
+          simbolId,
+          verbID,
+          commandID,
+          visualID,
+          cadPhraseId,
+          true);
+
+      return newNodeId;
+    }
+
+    /// <summary>
+    /// Возвращает родительский узел для заданных условий: на один уровень иерархии выше.
+    /// При необходимости рекурсивно создаёт промежуточные узлы.
+    /// </summary>
+    /// <param name="baseId">Базовое состояние.</param>
+    /// <param name="emotionId">ID образа эмоций.</param>
+    /// <param name="activityId">ID образа действий.</param>
+    /// <param name="toneMoodId">ID тона и настроения.</param>
+    /// <param name="simbolId">ID первого символа фразы.</param>
+    /// <param name="verbID">ID вербального образа.</param>
+    /// <param name="commandID">ID образа команды.</param>
+    /// <param name="visualID">Код зрительного канала.</param>
+    /// <param name="cadPhraseId">ID узла CadOpPhrases.</param>
+    /// <returns>Родительский узел; <c>null</c> — базовая ветка не найдена.</returns>
+    private AutomatizmNode GetParentNodeForCondition(
+        int baseId,
+        int emotionId,
+        int activityId,
+        int toneMoodId,
+        int simbolId,
+        int verbID,
+        int commandID,
+        int visualID,
+        int cadPhraseId)
+    {
+      var (pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis, pCad) = GetParentCondition(
+          baseId, emotionId, activityId, toneMoodId, simbolId, verbID, commandID, visualID, cadPhraseId);
+
+      // Родитель — базовая ветка (прямой потомок корня)
+      if (IsBaseBranchNode(pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis, pCad))
+      {
+        foreach (var child in Tree.Children)
+        {
+          if (child.BaseID == pBase)
+            return child;
+        }
+
+        Logger.Error($"Не найден корневой узел с baseId={pBase}");
+        return null;
+      }
+
+      // Родитель — промежуточный узел; находим или создаём его
+      int parentId = FindOrCreateNodeByCondition(pBase, pEmo, pAct, pTone, pSim, pVerb, pCommand, pVis, pCad);
+      if (parentId <= 0)
+        return null;
+
+      return GetNodeById(parentId);
+    }
+
+    /// <summary>
     /// Есть ли в дереве узел с указанным <c>CadPhraseId</c> (кросс-канальная защита PLAN-4 D27).
     /// Обход по индексу <see cref="_nodesById"/> — O(1) по числу узлов, без рекурсии по веткам.
     /// </summary>

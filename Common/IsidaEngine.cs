@@ -858,6 +858,10 @@ SafeDispose(AutomatismExecution, "AutomatismExecution");
         AutomatizmSystem.InitializeInstance(config.DataFolder);
         context.AutomatizmSystem = AutomatizmSystem.Instance;
 
+        // Шаг 24a: Зависимости живого сдвига стадии 3 (PLAN-4 D22): дерево автоматизмов и образы
+        // восприятия передаются вторичной инициализацией — без *.Instance внутри логики (AGENTS.md).
+        AutomatizmSystem.InitializeWithCadShift(context.AutomatizmTree, context.PerceptionImages);
+
         // Шаг 25: Система эмоций
         initializationStep = 25;
         EmotionsImageSystem.InitializeInstance(config.DataFolder);
