@@ -638,7 +638,12 @@ namespace ISIDA.Psychic.Automatism
         bool isUnrecognizedPhrase = false)
     {
       if (_notAllowScanInTreeThisTime || AppGlobalState.EvolutionStage < 2)
+      {
+        if (cadPhraseId > 0)
+          Logger.Info($"AutomatizmTreeActivation(CAD): отказ на входе — scanBlocked={_notAllowScanInTreeThisTime}, " +
+              $"стадия={AppGlobalState.EvolutionStage}, cadPhraseId={cadPhraseId}");
         return 0;
+      }
 
       if (!AgentVisualColor.IsValidCode(visualID))
         visualID = AgentVisualColor.White;
@@ -661,7 +666,16 @@ namespace ISIDA.Psychic.Automatism
         // вербальную ветку с совпадающим BaseID. В обратную сторону защита не нужна: у вербального
         // стимула cadPhraseId == 0, и на уровне 8 он совпадёт только с узлами CadPhraseId == 0.
         if (cadPhraseId > 0 && !HasCadPhraseInBranch(cadPhraseId))
+        {
+          Logger.Info($"AutomatizmTreeActivation(CAD): в дереве нет узла с CadPhraseId={cadPhraseId} — " +
+              $"активация отменена; CadPhraseId в дереве: [{DescribeCadPhraseIdsInTree()}]");
           return 0;
+        }
+
+        if (cadPhraseId > 0)
+          Logger.Info($"AutomatizmTreeActivation(CAD): старт поиска cadPhraseId={cadPhraseId}, " +
+              $"условия=[base={baseId}, emo={emotionId}, act={activityId}, toneMood={toneMoodId}, " +
+              $"simbol={simbolId}, verb={verbID}, cmd={commandID}, visual={visualID}]");
 
         foreach (var node in Tree.Children)
         {
@@ -669,7 +683,7 @@ namespace ISIDA.Psychic.Automatism
           {
             DetectedActiveLastNodeId = node.ID;
             var remaining = condArr.Skip(1).ToList();
-            ConditionAutomatizmFound(1, remaining, node);
+            ConditionAutomatizmFound(1, remaining, node, cadPhraseId > 0);
             break;
           }
         }
@@ -690,6 +704,10 @@ namespace ISIDA.Psychic.Automatism
           CurrentAutomatizmTreeEnd = condArr;
         }
 
+        if (cadPhraseId > 0)
+          Logger.Info($"AutomatizmTreeActivation(CAD): итог node={DetectedActiveLastNodeId}, " +
+              $"шаг={_currentStepCount}, ветка=[{string.Join(",", ActiveBranchNodeArr)}], cadPhraseId={cadPhraseId}");
+
         // Обновление дерева проблем выполняет PsychicSystem через UnderstandingTreeSystem.ActivateSituation
         return DetectedActiveLastNodeId;
       }
@@ -702,7 +720,11 @@ namespace ISIDA.Psychic.Automatism
     /// <summary>
     /// Рекурсивный поиск по условиям
     /// </summary>
-    private void ConditionAutomatizmFound(int level, List<int> conditions, AutomatizmNode node)
+    /// <param name="level">Текущий уровень условия (0 — BaseID, 8 — CadPhraseId).</param>
+    /// <param name="conditions">Оставшиеся значения условий.</param>
+    /// <param name="node">Текущий узел ветки.</param>
+    /// <param name="traceCad">Писать диагностику CAD-канала (только для CAD-стимула, чтобы не засорять лог вербальных стимулов).</param>
+    private void ConditionAutomatizmFound(int level, List<int> conditions, AutomatizmNode node, bool traceCad = false)
     {
       if (conditions == null || conditions.Count == 0)
         return;
@@ -711,6 +733,15 @@ namespace ISIDA.Psychic.Automatism
       _currentStepCount = level;
 
       var remaining = conditions.Skip(1).ToList();
+
+      if (traceCad)
+      {
+        var childValues = node.Children == null
+            ? new List<int>()
+            : node.Children.Select(c => GetConditionValue(c, level)).ToList();
+        Logger.Info($"AutomatizmTreeActivation(CAD): узел={node.ID}, уровень={level} ({GetConditionName(level)}), " +
+            $"ожидали={conditions[0]}, дети=[{string.Join(",", childValues)}]");
+      }
 
       foreach (var child in node.Children)
       {
@@ -748,6 +779,8 @@ namespace ISIDA.Psychic.Automatism
 
         if (conditions[0] == val)
         {
+          if (traceCad)
+            Logger.Info($"AutomatizmTreeActivation(CAD): совпал уровень={level} ({GetConditionName(level)}), узел={child.ID}");
           DetectedActiveLastNodeId = child.ID;
           ActiveBranchNodeArr.Add(child.ID);
         }
@@ -762,8 +795,70 @@ namespace ISIDA.Psychic.Automatism
         level++;
         _currentStepCount = level;
         AppGlobalState.CurrentFindAtmzStepCount = _currentStepCount;
-        ConditionAutomatizmFound(level, remaining, child);
+        ConditionAutomatizmFound(level, remaining, child, traceCad);
         return;
+      }
+    }
+
+    /// <summary>
+    /// Значение условия узла на заданном уровне (для диагностики CAD-активации).
+    /// </summary>
+    private static int GetConditionValue(AutomatizmNode node, int level)
+    {
+      switch (level)
+      {
+        case 0: return node.BaseID;
+        case 1: return node.EmotionID;
+        case 2: return node.ActivityID;
+        case 3: return node.ToneMoodID;
+        case 4: return node.SimbolID;
+        case 5: return node.VerbID;
+        case 6: return node.CommandID;
+        case 7: return node.VisualID;
+        case 8: return node.CadPhraseId;
+        default: return 0;
+      }
+    }
+
+    /// <summary>
+    /// Имя уровня условия (для диагностики CAD-активации).
+    /// </summary>
+    private static string GetConditionName(int level)
+    {
+      switch (level)
+      {
+        case 0: return "BaseID";
+        case 1: return "EmotionID";
+        case 2: return "ActivityID";
+        case 3: return "ToneMoodID";
+        case 4: return "SimbolID";
+        case 5: return "VerbID";
+        case 6: return "CommandID";
+        case 7: return "VisualID";
+        case 8: return "CadPhraseId";
+        default: return "?";
+      }
+    }
+
+    /// <summary>
+    /// Перечисляет CadPhraseId, встречающиеся в дереве (для диагностики отказа активации CAD-стимула).
+    /// </summary>
+    private string DescribeCadPhraseIdsInTree()
+    {
+      _lock.EnterReadLock();
+      try
+      {
+        var ids = _nodesById.Values
+            .Where(n => n != null && n.CadPhraseId > 0)
+            .Select(n => n.CadPhraseId)
+            .Distinct()
+            .OrderBy(id => id)
+            .ToList();
+        return ids.Count == 0 ? "нет" : string.Join(",", ids);
+      }
+      finally
+      {
+        _lock.ExitReadLock();
       }
     }
 

@@ -676,8 +676,22 @@ namespace ISIDA.Psychic
         }
 
         var purposeGenetic = GetPurposeGeneticImage();
+        if (purposeGenetic == null)
+        {
+          Logger.Info($"Нет гомеостатической цели для проверки автоматизма ID={atmtzmID}");
+          return null;
+        }
+
         ActionsImage actImg = null;
         actImg = _actionsImagesSystem.GetActionsImage(atmz.ActionsImageID);
+        if (actImg == null)
+        {
+          // Автоматизм пережил пересоздание данных образов действий (automatizm.dat и
+          // action_images.dat могут разойтись после сброса стадий): запускать нечего.
+          Logger.Info($"Нет образа действий ID={atmz.ActionsImageID} для автоматизма ID={atmtzmID} — проверка отменена");
+          return null;
+        }
+
         bool IsHasThreat = HasThreat(actImg.ToneId, actImg.MoodId);
 
         // значимая новизна: не полное распознавание + опасные признаки в Tone и/или Mood

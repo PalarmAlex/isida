@@ -216,6 +216,97 @@ namespace ISIDA.Psychic.Automatism
 
     #endregion
 
+    #region Образы действий (инвариант «нет образа — нет автоматизма»)
+
+    /// <summary>
+    /// Реестр образов действий. Нужен, чтобы автоматизм не создавался и не переживал загрузку
+    /// со ссылкой на отсутствующий образ: такой автоматизм не может выполнить ни одного действия.
+    /// Устанавливается из <c>IsidaEngine</c> (AGENTS.md: без <c>*.Instance</c> внутри логики).
+    /// </summary>
+    private ActionsImagesSystem _actionsImagesSystem;
+
+    /// <summary>
+    /// Вторичная инициализация: подключает реестр образов действий к системе автоматизмов.
+    /// Вызывается из <c>IsidaEngine</c> после инициализации обеих систем; при подключении
+    /// отбрасываются автоматизмы, загруженные из файла с висячей ссылкой на образ.
+    /// </summary>
+    /// <param name="actionsImagesSystem">Реестр образов действий; <c>null</c> — проверка отключается.</param>
+    /// <exception cref="InvalidOperationException">Система автоматизмов не инициализирована.</exception>
+    public static void InitializeWithActionsImages(ActionsImagesSystem actionsImagesSystem)
+    {
+      if (_instance == null)
+        throw new InvalidOperationException("AutomatizmSystem должен быть инициализирован перед вызовом InitializeWithActionsImages");
+
+      _instance.SetActionsImagesSystem(actionsImagesSystem);
+    }
+
+    /// <summary>
+    /// Устанавливает реестр образов действий и чистит висячие ссылки, накопленные в файлах.
+    /// </summary>
+    /// <param name="actionsImagesSystem">Реестр образов действий; <c>null</c> — проверка отключается.</param>
+    private void SetActionsImagesSystem(ActionsImagesSystem actionsImagesSystem)
+    {
+      _actionsImagesSystem = actionsImagesSystem;
+
+      if (_actionsImagesSystem == null)
+        return;
+
+      DropAutomatizmsWithMissingActionsImages();
+    }
+
+    /// <summary>
+    /// Проверяет, что образ действий существует (или что реестр образов не подключён).
+    /// </summary>
+    /// <param name="actionsImageId">ID образа действий.</param>
+    /// <returns><c>true</c>, если образ найден либо реестр образов не подключён.</returns>
+    private bool IsActionsImageAvailable(int actionsImageId)
+    {
+      if (_actionsImagesSystem == null)
+        return true;
+
+      return _actionsImagesSystem.GetActionsImage(actionsImageId) != null;
+    }
+
+    /// <summary>
+    /// Удаляет автоматизмы, ссылающиеся на отсутствующие образы действий: рассинхрон
+    /// <c>automatizm.dat</c> и <c>action_images.dat</c> не должен переживать перезапуск.
+    /// </summary>
+    private void DropAutomatizmsWithMissingActionsImages()
+    {
+      List<int> danglingIds = null;
+
+      _lock.EnterWriteLock();
+      try
+      {
+        foreach (var pair in _automatizmsById)
+        {
+          if (_actionsImagesSystem.GetActionsImage(pair.Value.ActionsImageID) != null)
+            continue;
+
+          if (danglingIds == null)
+            danglingIds = new List<int>();
+
+          danglingIds.Add(pair.Key);
+        }
+      }
+      finally
+      {
+        _lock.ExitWriteLock();
+      }
+
+      if (danglingIds == null)
+        return;
+
+      // Удаление вне цикла по словарю: DeleteAutomatizm берёт собственный write-lock.
+      foreach (int id in danglingIds)
+      {
+        Logger.Error($"Автоматизм Id={id} удалён при загрузке: образ действий отсутствует (рассинхрон action_images.dat)");
+        DeleteAutomatizm(id);
+      }
+    }
+
+    #endregion
+
     #region Управление автоматизмами
 
     /// <summary>
@@ -281,6 +372,14 @@ namespace ISIDA.Psychic.Automatism
 
       if (actionsImageId == 0)
         return (0, null);
+
+      // Инвариант: автоматизм без образа действий не имеет смысла — он не может выполнить ничего.
+      // Отказ здесь не «фильтр симптома», а защита от записи в реестр ссылки, которую нечем разрешить.
+      if (!IsActionsImageAvailable(actionsImageId))
+      {
+        Logger.Error($"CreateNewAutomatizm: отказ — образ действий ID={actionsImageId} не найден (ветка={branchId})");
+        return (0, null);
+      }
 
       // Явные учительские воздействия (поощрить / наказать): если хотя бы один ID настроен (>0),
       // создавать автоматизм по этому триггеру не разрешаем — это учительская команда, а не триггер для обучения.
@@ -500,7 +599,12 @@ namespace ISIDA.Psychic.Automatism
         int visualColorId = AgentVisualColor.White)
     {
       if (prevPerceptionImageId <= 0 || currentActionsImageId <= 0)
+      {
+        Logger.Info($"CreateShiftAutomatizmWithContext: пропущен (пустой контекст) " +
+            $"prevPerceptionImageId={prevPerceptionImageId}, currentActionsImageId={currentActionsImageId}, " +
+            $"стадия={evolutionStage}");
         return 0;
+      }
 
       if (evolutionStage < 2)
       {

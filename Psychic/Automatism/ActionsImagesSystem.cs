@@ -951,8 +951,12 @@ namespace ISIDA.Psychic.Automatism
             // 9-е поле (Params) опционально в старых файлах (как пусто)
             var @params = parts.Length > 8 ? AddUtils.ParseParams(parts[8]) : null;
 
-            // При загрузке из файла НЕ проверяем уникальность - должны сохранить все записи как есть
-            CreateActionsImageCore(id, kind, actIdList, phraseIdList, commandPatternIdList, toneId, moodId, visualColorId, false, @params);
+            // При загрузке из файла НЕ проверяем уникальность и НЕ фильтруем «пустые» наборы —
+            // должны восстановить все записи как есть. Образ рецепта CAD-сессии/звена намеренно
+            // не имеет ни моторных действий, ни фраз, ни командных паттернов (всё живёт в Params),
+            // поэтому фильтр пустых наборов молча выбрасывал бы его при загрузке: автоматизм,
+            // сохранённый ссылкой на такой образ, оставался бы с висячей ссылкой (ActionsImageID → null).
+            CreateActionsImageCore(id, kind, actIdList, phraseIdList, commandPatternIdList, toneId, moodId, visualColorId, false, @params, allowEmptyLists: true);
           }
         }
         finally

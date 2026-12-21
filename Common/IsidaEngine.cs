@@ -862,6 +862,11 @@ SafeDispose(AutomatismExecution, "AutomatismExecution");
         // восприятия передаются вторичной инициализацией — без *.Instance внутри логики (AGENTS.md).
         AutomatizmSystem.InitializeWithCadShift(context.AutomatizmTree, context.PerceptionImages);
 
+        // Шаг 24b: Реестр образов действий (шаг 18) — инвариант «нет образа действий — нет автоматизма»:
+        // создание автоматизма с несуществующим образом отклоняется, а висячие ссылки, пережившие
+        // рассинхрон файлов, отбрасываются при подключении.
+        AutomatizmSystem.InitializeWithActionsImages(context.ActionsImages);
+
         // Шаг 25: Система эмоций
         initializationStep = 25;
         EmotionsImageSystem.InitializeInstance(config.DataFolder);

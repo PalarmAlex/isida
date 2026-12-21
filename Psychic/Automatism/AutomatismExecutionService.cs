@@ -873,7 +873,10 @@ namespace ISIDA.Psychic.Automatism
 
         ActionsImage actImg = null;
         actImg = _actionsImagesSystem.GetActionsImage(atmz.ActionsImageID);
-        return actImg.ActIdList;
+        if (actImg == null)
+          return new List<int>();
+
+        return actImg.ActIdList ?? new List<int>();
       }
       catch
       {

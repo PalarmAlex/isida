@@ -801,6 +801,10 @@ namespace ISIDA.Psychic
               $"cadStepRecipeImageId={cadStepRecipeImageId}, base={currentBaseId}, " +
               $"emotion={currentEmotionId}, toneMood={toneMood}, цвет={visualColorId}");
 
+          if (automatizmNodeId <= 0)
+            Logger.Info($"CAD-стимул cadId={cadId}: узел активации не найден — автоматизм не запускается " +
+                $"(дерево автоматизмов не дало совпадения по 9 условиям)");
+
           if (AppGlobalState.EvolutionStage == 3 && _influenceActionSystem != null)
           {
             if (prevCadOpImageId > 0 && cadStepRecipeImageId > 0)
@@ -821,6 +825,11 @@ namespace ISIDA.Psychic
               Logger.Info($"CAD-стимул cadId={cadId}: сдвиг не создан — контекст неполный " +
                   $"(prevCadOpImageId={prevCadOpImageId}, cadStepRecipeImageId={cadStepRecipeImageId})");
             }
+          }
+          else if (AppGlobalState.EvolutionStage != 3 || _influenceActionSystem == null)
+          {
+            Logger.Info($"CAD-стимул cadId={cadId}: живой сдвиг не создаётся — " +
+                $"стадия={AppGlobalState.EvolutionStage} (нужна 3), influenceActionSystem={(_influenceActionSystem != null ? "есть" : "null")}");
           }
         }
 
@@ -920,6 +929,15 @@ namespace ISIDA.Psychic
               string chosen = atmz == null
                   ? "null"
                   : $"id={atmz.ID} br={atmz.BranchID} belief={atmz.Belief} use={atmz.Usefulness} echo={IsStage3MirrorEchoAutomatizm(atmz)}";
+            }
+
+            if (cadId > 0)
+            {
+              var cadBranchAutomatizms = _automatizmSystem.GetMotorsAutomatizmListFromTreeId(automatizmNodeId);
+              Logger.Info($"CAD-стимул cadId={cadId}: ветка узла={automatizmNodeId}, " +
+                  $"ОР-автоматизм={orientationAutomatizmId}, моторов в ветке={cadBranchAutomatizms?.Count ?? 0}, " +
+                  $"выбранный atmz={(atmz == null ? "null" : $"id={atmz.ID} br={atmz.BranchID} belief={atmz.Belief} use={atmz.Usefulness} echo={IsStage3MirrorEchoAutomatizm(atmz)}")}, " +
+                  $"deferredEval={deferredOperatorEvalScheduledThisStimulus}, waitEval={AppGlobalState.WaitingForOperatorEvaluation}");
             }
 
             // Стимул уже поставлен в очередь отложенной оценки: не исполнять автоматизм с этого вызова (зеркало на следующем пульсе).
@@ -1059,6 +1077,10 @@ namespace ISIDA.Psychic
             ApplyStage3MirrorContextBeforeExecute(atmz, automatizmNodeId, deferredOperatorEvalScheduledThisStimulus);
           return ExecuteAutomatizm(atmz); // блокируем рефлексы при удачном запуске автоматизма
         }
+
+        if (cadId > 0)
+          Logger.Info($"CAD-стимул cadId={cadId}: автоматизм не выбран (atmz=null) — " +
+              $"узел={automatizmNodeId}, стадия={AppGlobalState.EvolutionStage}");
       }
       catch (Exception ex)
       {
@@ -1492,10 +1514,18 @@ namespace ISIDA.Psychic
         bool isUnrecognizedPhrase = false)
     {
       if (PulseCount < MinGlobalPulseForAutomatizmTreeActivation)
+      {
+        if (cadPhraseId > 0)
+          Logger.Info($"CAD-активация: пропущено — пульс={PulseCount} < {MinGlobalPulseForAutomatizmTreeActivation}, cadPhraseId={cadPhraseId}");
         return 0;
+      }
 
       if (IsSleeping)
+      {
+        if (cadPhraseId > 0)
+          Logger.Info($"CAD-активация: пропущено — сон, cadPhraseId={cadPhraseId}");
         return 0;
+      }
 
       if (!AgentVisualColor.IsValidCode(visualId))
         visualId = AgentVisualColor.White;
