@@ -657,9 +657,18 @@ namespace ISIDA.Psychic.Automatism
       if (automatizm == null)
         return 0;
 
+      // Живой сдвиг обязан быть штатным на своём узле (Belief=2), иначе на узле с уже существующим
+      // штатным (например зеркальным сдвигом стадии 3) выбор в PsychicSystem.GetAutomatizmFromNode
+      // уйдёт в «лучший по полезности» и вернёт чужой автоматизм — сдвиг останется в тени и не
+      // будет исполняться по CAD-стимулу. Инвариант «один штатный на ветку» обеспечивает
+      // SetAutomatizmBelief: он снимает Belief=2 с прочих автоматизмов этого же узла.
+      // Гейт по стадии — потому что SetAutomatizmBelief бросает на стадии < 2 (там сдвигов нет вовсе).
+      if (AppGlobalState.EvolutionStage >= 2)
+        SetAutomatizmBelief(automatizm, 2);
+
       Logger.Info($"CreateShiftAutomatizmWithContext: сдвиг Id={id} на узле {nodeId} " +
           $"(cadPhraseId={cadPhraseId}, образ={currentActionsImageId}, стадия={evolutionStage}, " +
-          $"цвет={visualColorId}, полезность={automatizm.Usefulness})");
+          $"цвет={visualColorId}, полезность={automatizm.Usefulness}, belief={automatizm.Belief})");
 
       return id;
     }

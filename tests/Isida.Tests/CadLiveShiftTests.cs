@@ -362,5 +362,47 @@ namespace Isida.Tests
       Assert.NotNull(motors);
       Assert.Contains(motors, m => m.ActionsImageID == recipeImageId);
     }
+
+    [Fact]
+    public void CreateShiftAutomatizmWithContext_MakesShiftStaffOnNode()
+    {
+      // Живой сдвиг обязан становиться штатным (Belief=2) на своём узле: без этого выбор в
+      // PsychicSystem.GetAutomatizmFromNode на узле с чужим штатным (например зеркальным сдвигом
+      // стадии 3) вернёт не сдвиг, а тот — CAD-стимул не исполнит рецепт текущего шага.
+      var (baseId, emotionId, activityId, toneMoodId) = CadStimulusConditions();
+      int prevCadPhraseId = Engine.NextSeed();
+      int prevImageId = CreatePrevCadOpImage(prevCadPhraseId);
+      int recipeImageId = CreateStepRecipeImage("s_live_shift_staff");
+      Assert.True(prevImageId > 0 && recipeImageId > 0, "предусловия не выполнены");
+
+      // Предусловие: на узле сдвига уже есть штатный (аналог зеркального сдвига стадии 3).
+      int preNodeId = AutomatizmTree.FindOrCreateNodeByCondition(
+          baseId, emotionId, 0, toneMoodId, 0, 0, 0, AgentVisualColor.White, prevCadPhraseId);
+      Assert.True(preNodeId > 0, "узел сдвига не создан");
+      var (otherId, other) = AutomatizmSystem.Instance.CreateNewAutomatizm(
+          preNodeId, recipeImageId, checkUnicum: false,
+          AutomatizmConsolidationService.AutomatizmCreationRole.Default);
+      Assert.NotNull(other);
+      AutomatizmSystem.Instance.SetAutomatizmBelief(other, 2);
+      Assert.Equal(otherId, AutomatizmSystem.Instance.GetBelief2AutomatizmFromTreeId(preNodeId).ID);
+
+      int shiftId = AutomatizmSystem.Instance.CreateShiftAutomatizmWithContext(
+          prevImageId,
+          recipeImageId,
+          AppGlobalState.EvolutionStage,
+          baseId,
+          emotionId,
+          toneMoodId);
+
+      Assert.True(shiftId > 0, "живой сдвиг не создан");
+
+      var shift = AutomatizmSystem.Instance.GetAutomatizmById(shiftId);
+      Assert.NotNull(shift);
+      Assert.Equal(2, shift.Belief);
+
+      // Инвариант: штатный на узле ровно один, и это сдвиг — прежний снят в 0, но не удалён.
+      Assert.Equal(shiftId, AutomatizmSystem.Instance.GetBelief2AutomatizmFromTreeId(preNodeId).ID);
+      Assert.Equal(0, AutomatizmSystem.Instance.GetAutomatizmById(otherId).Belief);
+    }
   }
 }
