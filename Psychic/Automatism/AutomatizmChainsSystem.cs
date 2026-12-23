@@ -485,6 +485,87 @@ namespace ISIDA.Psychic.Automatism
     }
 
     /// <summary>
+    /// Добавляет звено в конец цепочки и перепривязывает прежний терминал на новое звено.
+    /// </summary>
+    /// <remarks>
+    /// Нужен там, где цепочка нарастает звеньями по одному (CAD-цепочка стадии 3): <see cref="AddChainLink"/>
+    /// кладёт звено с пустыми ссылками, и перелинковку прежнего терминала пришлось бы делать снаружи —
+    /// мутацией объекта из <see cref="GetChainLinks"/> мимо <see cref="_lock"/>. Здесь и добавление, и
+    /// перелинковка выполняются под одной write-блокировкой.
+    /// Дубликат образа в этой же цепочке и образ, занятый другой цепочкой, отклоняются (LinkId = 0):
+    /// повторный стимул с тем же рецептом не должен наплывать вторым звеном.
+    /// </remarks>
+    /// <param name="chainId">ID цепочки</param>
+    /// <param name="actionsImageId">ID образа действий нового звена</param>
+    /// <param name="description">Описание звена (пусто — «Звено N»)</param>
+    /// <returns>ID созданного звена (0 — звено не добавлено) и предупреждения</returns>
+    /// <exception cref="InvalidOperationException">Если стадия эволюции меньше 2</exception>
+    /// <exception cref="KeyNotFoundException">Если цепочка не найдена</exception>
+    public (int LinkId, string[] Warnings) AppendChainLink(int chainId, int actionsImageId, string description)
+    {
+      var warnings = new List<string>();
+
+      _lock.EnterWriteLock();
+      try
+      {
+        if (AppGlobalState.EvolutionStage < 2)
+          throw new InvalidOperationException("Цепочки автоматизмов доступны только начиная со стадии 2");
+
+        if (!_automatizmChains.TryGetValue(chainId, out var chain))
+          throw new KeyNotFoundException($"Цепочка с ID {chainId} не найдена");
+
+        // Дедуп: тот же образ уже в этой цепочке — звено не добавляем.
+        if (chain.Links.Any(l => l.ActionsImageId == actionsImageId))
+        {
+          warnings.Add($"Образ действий {actionsImageId} уже есть в цепочке {chainId}");
+          return (0, warnings.ToArray());
+        }
+
+        // Образ, закреплённый за другой цепочкой, здесь не приживётся: карта привязок одна на систему.
+        if (_actionsImageToChain.ContainsKey(actionsImageId) && _actionsImageToChain[actionsImageId] != chainId)
+        {
+          warnings.Add($"Образ действий {actionsImageId} уже используется в цепочке {_actionsImageToChain[actionsImageId]}");
+          return (0, warnings.ToArray());
+        }
+
+        if (!DoesActionsImageExist(actionsImageId))
+          warnings.Add($"Образ действий с ID {actionsImageId} не существует");
+
+        int newLinkId = chain.Links.Count == 0 ? 1 : chain.Links.Max(l => l.ID) + 1;
+
+        var link = new ChainLink
+        {
+          ID = newLinkId,
+          ChainID = chainId,
+          ActionsImageId = actionsImageId,
+          SuccessNextLink = 0,
+          FailureNextLink = 0,
+          Description = string.IsNullOrWhiteSpace(description) ? $"Звено {newLinkId}" : description,
+          // Полезность 0: звено исполняется (TrySkipToExecutableLink пропускает только < 0) и не
+          // аккумулирует вердикт хоста поверх искусственного старта цепочки.
+          ChainUsefulness = SettingsValidator.ClampChainLinkUsefulness(0)
+        };
+
+        chain.Links.Add(link);
+        _actionsImageToChain[actionsImageId] = chainId;
+
+        // Прежний терминал (последнее звено без ссылок) становится предшественником нового.
+        var previousTerminal = chain.Links
+            .Where(l => l.ID != newLinkId && l.SuccessNextLink == 0 && l.FailureNextLink == 0)
+            .OrderByDescending(l => l.ID)
+            .FirstOrDefault();
+        if (previousTerminal != null)
+          previousTerminal.SuccessNextLink = newLinkId;
+
+        return (newLinkId, warnings.ToArray());
+      }
+      finally
+      {
+        _lock.ExitWriteLock();
+      }
+    }
+
+    /// <summary>
     /// Обновляет существующее звено цепочки
     /// </summary>
     public (bool Success, string[] Warnings) UpdateChainLink(

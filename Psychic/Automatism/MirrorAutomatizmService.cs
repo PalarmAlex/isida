@@ -27,6 +27,15 @@ namespace ISIDA.Psychic.Automatism
     private bool _pendingResponseHasCommandPart;
     private bool _pendingResponseHasNonVerbalPart;
 
+    private AutomatizmChainsSystem _automatizmChainsSystem;
+
+    // Якорь CAD-цепочки стадии 3: вербальный узел, на котором стоит штатный автоматизм-сдвиг, и ID
+    // самой цепочки. Живёт вместе с зеркальным диалогом (обнуляется в ResetDialogMirror), то есть в
+    // пределах одного окна ожидания оценки: все звенья последовательности нарастают на этом якоре,
+    // а истечение окна или принудительный сброс по плашке начинают новую последовательность.
+    private int _cadAnchorNodeId;
+    private int _cadAnchorChainId;
+
     /// <summary>Активен ли цикл зеркального диалога (стадия 3).</summary>
     public bool IsDialogMirrorActive
     {
@@ -44,6 +53,15 @@ namespace ISIDA.Psychic.Automatism
     public MirrorAutomatizmService(AutomatizmSystem automatizmSystem)
     {
       _automatizmSystem = automatizmSystem ?? throw new ArgumentNullException(nameof(automatizmSystem));
+    }
+
+    /// <summary>
+    /// Устанавливает систему цепочек автоматизмов (нужна CAD-ветке сдвига стадии 3).
+    /// </summary>
+    /// <param name="automatizmChainsSystem">Система цепочек или null — CAD-ветка сдвига выключена.</param>
+    public void SetAutomatizmChainsSystem(AutomatizmChainsSystem automatizmChainsSystem)
+    {
+      _automatizmChainsSystem = automatizmChainsSystem;
     }
 
     /// <summary>
@@ -183,6 +201,46 @@ namespace ISIDA.Psychic.Automatism
         _pendingResponseHasVerbalPart = hasVerbalPart;
         _pendingResponseHasCommandPart = hasCommandPart;
         _pendingResponseHasNonVerbalPart = hasNonVerbalPart;
+      }
+      finally
+      {
+        _lock.ExitWriteLock();
+      }
+    }
+
+    /// <summary>
+    /// Эхо-автоматизм стадии 2 с мотором-CAD-рецептом: вербальный узел фразы («дет1») → образ рецепта
+    /// построения модели, которого ещё нет в CadOps-образах восприятия.
+    /// </summary>
+    /// <remarks>
+    /// Мотором служит сам образ рецепта с <c>Params</c> (session_id/token_sequence/fingerprint_after/
+    /// seq_from/seq_to): <see cref="AutomatismExecutionService"/> при пустых ActIdList/PhraseIdList
+    /// распознаёт его как CAD-звено и подставляет DefaultAdaptiveActionId, а хост реплеит слайс.
+    /// Дедуп «чего ещё нет» обеспечивается <c>checkUnicum: true</c> — пара (узел, образ рецепта) уже
+    /// есть в реестре, значит эхо с этим рецептом уже создано и новый не плодится.
+    /// </remarks>
+    /// <param name="detectedNodeId">Вербальный узел дерева автоматизмов (CadPhraseId = 0).</param>
+    /// <param name="recipeImageId">ID образа CAD-рецепта (последний самодостаточный сегмент).</param>
+    /// <returns>ID созданного эхо-автоматизма; 0 — если стадия не 2, контекст пуст или эхо уже есть.</returns>
+    public int TryCreateStage2CadEcho(int detectedNodeId, int recipeImageId)
+    {
+      if (AppGlobalState.EvolutionStage != 2)
+        return 0;
+      if (detectedNodeId <= 0 || recipeImageId <= 0)
+        return 0;
+      if (!IsCadRecipeImage(recipeImageId))
+        return 0;
+
+      _lock.EnterWriteLock();
+      try
+      {
+        var (echoId, created) = _automatizmSystem.CreateNewAutomatizm(
+            detectedNodeId, recipeImageId, true, AutomatizmConsolidationService.AutomatizmCreationRole.Echo);
+        if (created == null)
+          return 0;
+
+        created.Count = 0;
+        return echoId;
       }
       finally
       {
@@ -466,7 +524,12 @@ namespace ISIDA.Psychic.Automatism
     /// <summary>
     /// Сдвиг + эхо на стадии 3 по ответу оператора в окне ожидания.
     /// </summary>
-    public int TryCreateMirrorFromPendingOperatorResponse()
+    /// <param name="cadStepRecipeImageId">
+    /// ID образа CAD-рецепта текущего шага
+    /// (<see cref="ISIDA.Actions.InfluenceActionSystem.LastAppliedCadStepRecipeImageId"/>);
+    /// &gt; 0 — строится/расширяется CAD-цепочка на якоре, 0 — обычный вербальный сдвиг.
+    /// </param>
+    public int TryCreateMirrorFromPendingOperatorResponse(int cadStepRecipeImageId = 0)
     {
       if (AppGlobalState.EvolutionStage != 3)
       {
@@ -479,6 +542,13 @@ namespace ISIDA.Psychic.Automatism
       {
         if (!_dialogMirrorActive || _dialogTriggerNodeId <= 0 || _pendingResponseActionsImageId <= 0 || _pendingResponseNodeId <= 0)
           return 0;
+
+        // CAD-ветка: ответ оператора принёс новый рецепт построения — нарастить цепочку на якоре
+        // вместо вербального сдвига. Якорь цепочки при этом НЕ сдвигается на узел ответа: все звенья
+        // последовательности («дет1» → «выр1» → «отв1») остаются на первом вербальном узле.
+        int cadShiftId = TryCreateCadShiftChainFromPendingResponse(cadStepRecipeImageId);
+        if (cadShiftId > 0)
+          return cadShiftId;
 
         int responseActionsImageId = GetOrCreateResponseActionsImageWithAdaptiveIds(_pendingResponseActionsImageId);
         if (responseActionsImageId <= 0)
@@ -527,6 +597,117 @@ namespace ISIDA.Psychic.Automatism
       {
         _lock.ExitWriteLock();
       }
+    }
+
+    /// <summary>
+    /// CAD-ветка сдвига стадии 3: нарастить цепочку CAD-рецептов на вербальном якоре и сделать якорь штатным.
+    /// </summary>
+    /// <remarks>
+    /// Вызывается под write-блокировкой <see cref="_lock"/> — внутри нельзя брать эту же блокировку.
+    /// Звено 0 — рецепт якорного автоматизма (то, что уже построено на якоре), каждое следующее звено —
+    /// рецепт текущего ответа оператора. <c>treeNodeId: 0</c> при создании цепочки: звенья — образы-рецепты,
+    /// автоматизмов с ними на узле нет по построению, а исполнение цепочки от treeNodeId не зависит
+    /// (старт идёт по <c>Automatizm.NextID → chain.StartAutomatizmId</c>).
+    /// </remarks>
+    /// <param name="cadStepRecipeImageId">ID образа CAD-рецепта текущего шага; 0 — CAD-ветка выключена.</param>
+    /// <returns>ID якорного автоматизма-сдвига; 0 — CAD-ветка не применилась (уйти в вербальный сдвиг).</returns>
+    private int TryCreateCadShiftChainFromPendingResponse(int cadStepRecipeImageId)
+    {
+      if (cadStepRecipeImageId <= 0 || !IsCadRecipeImage(cadStepRecipeImageId))
+        return 0;
+
+      if (_automatizmChainsSystem == null)
+        return 0;
+
+      int anchorNodeId = _cadAnchorNodeId > 0 ? _cadAnchorNodeId : _dialogTriggerNodeId;
+      if (anchorNodeId <= 0)
+        return 0;
+
+      var anchor = _automatizmSystem.GetAutomatizmFromNodeId(anchorNodeId);
+      if (anchor == null)
+        return 0;
+
+      // Якорь — автоматизм с CAD-рецептом. Вербальный якорь (мотор не рецепт) CAD-цепочку не строит:
+      // оператор уходит в обычный вербальный сдвиг.
+      if (!IsCadRecipeImage(anchor.ActionsImageID))
+        return 0;
+
+      int chainId = _cadAnchorChainId;
+      if (chainId <= 0)
+      {
+        var links = new List<AutomatizmChainsSystem.ChainLink>
+        {
+          new AutomatizmChainsSystem.ChainLink
+          {
+            ID = 0,
+            ChainID = 0,
+            ActionsImageId = anchor.ActionsImageID,
+            SuccessNextLink = 0,
+            FailureNextLink = 0,
+            Description = "Звено 0 (якорь CAD)",
+            ChainUsefulness = 0
+          }
+        };
+
+        var (newChainId, createWarnings) = _automatizmChainsSystem.AddAutomatizmChain(
+            name: "CAD-цепочка",
+            description: $"CAD-цепочка по вербальному якорю (узел {anchorNodeId})",
+            links: links,
+            treeNodeId: 0,
+            startAutomatizmId: anchor.ID);
+
+        if (newChainId <= 0)
+        {
+          Logger.Warning($"CAD-цепочка не создана на узле {anchorNodeId}: образ якоря {anchor.ActionsImageID}");
+          return 0;
+        }
+
+        foreach (string warning in createWarnings)
+          Logger.Info($"CAD-цепочка {newChainId}: {warning}");
+
+        chainId = newChainId;
+        _cadAnchorNodeId = anchorNodeId;
+        _cadAnchorChainId = chainId;
+      }
+
+      var (linkId, appendWarnings) = _automatizmChainsSystem.AppendChainLink(
+          chainId, cadStepRecipeImageId, $"Звено CAD (образ {cadStepRecipeImageId})");
+
+      foreach (string warning in appendWarnings)
+        Logger.Info($"CAD-цепочка {chainId}: {warning}");
+
+      if (linkId <= 0)
+        Logger.Info($"CAD-цепочка {chainId}: новое звено не добавлено (рецепт {cadStepRecipeImageId} уже в цепочке)");
+
+      // Штатность якоря: эхо-пробник (Belief=0) уходит в запасные, запуск «дет1» стартует с цепочки.
+      int shiftUsefulness = AutomatizmConsolidationService.GetInitialUsefulness(
+          AutomatizmConsolidationService.AutomatizmCreationRole.Shift,
+          AppGlobalState.EvolutionStage);
+      if (anchor.Usefulness < shiftUsefulness)
+        anchor.Usefulness = shiftUsefulness;
+      anchor.Count = Math.Max(anchor.Count, 1);
+      _automatizmSystem.SetAutomatizmBelief(anchor, 2);
+      _automatizmSystem.AttachChainToAutomatizm(anchor.ID, chainId);
+      _automatizmChainsSystem.SaveAutomatizmChains();
+
+      Logger.Info($"CAD-сдвиг стадии 3: якорь={anchorNodeId}, автоматизм={anchor.ID}, цепочка={chainId}, " +
+          $"звено={linkId}, рецепт={cadStepRecipeImageId}");
+
+      return anchor.ID;
+    }
+
+    /// <summary>
+    /// Проверяет, является ли образ действий CAD-рецептом (звено CadOps по <see cref="CadOpsLinkContract"/>).
+    /// </summary>
+    /// <param name="actionsImageId">ID образа действий.</param>
+    /// <returns>true, если образ несёт параметры CAD-слайса.</returns>
+    private static bool IsCadRecipeImage(int actionsImageId)
+    {
+      if (actionsImageId <= 0 || !ActionsImagesSystem.IsInitialized)
+        return false;
+
+      var img = ActionsImagesSystem.Instance.GetActionsImage(actionsImageId);
+      return img != null && CadOpsLinkContract.IsCadLinkParams(img.Params);
     }
 
     /// <summary>
@@ -595,6 +776,11 @@ namespace ISIDA.Psychic.Automatism
       {
         _dialogMirrorActive = false;
         _dialogTriggerNodeId = 0;
+        // Якорь CAD-цепочки живёт ровно столько, сколько открыто окно ожидания оценки: истечение
+        // срока или принудительный сброс по плашке рвут последовательность, следующий CAD-стимул
+        // начнёт новую цепочку.
+        _cadAnchorNodeId = 0;
+        _cadAnchorChainId = 0;
         ClearPendingOperatorResponse();
       }
       finally

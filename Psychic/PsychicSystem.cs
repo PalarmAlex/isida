@@ -2030,7 +2030,10 @@ namespace ISIDA.Psychic
         else
         {
           int pendingOperatorPhraseNodeId = _mirrorAutomatizmService.GetPendingResponseTreeNodeId();
-          mirrorAutomatizmIdEarly = _mirrorAutomatizmService.TryCreateMirrorFromPendingOperatorResponse();
+          // Рецепт текущего шага построения: > 0 — CAD-ветка нарастит цепочку на якоре вместо
+          // вербального сдвига; 0 — прежнее вербальное поведение.
+          int cadStepRecipeImageId = _influenceActionSystem?.LastAppliedCadStepRecipeImageId ?? 0;
+          mirrorAutomatizmIdEarly = _mirrorAutomatizmService.TryCreateMirrorFromPendingOperatorResponse(cadStepRecipeImageId);
           if (mirrorAutomatizmIdEarly > 0 &&
               pendingOperatorPhraseNodeId > 0 &&
               _automatizmSystem != null)

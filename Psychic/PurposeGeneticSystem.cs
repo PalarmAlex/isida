@@ -390,6 +390,23 @@ namespace ISIDA.Psychic
               Logger.Info("PurposeGeneticSystem: путь M-команда — нет связи CommandPatternId в AdaptiveActions");
           }
         }
+        // Путь B-CAD: эхо-автоматизм по вербальному стимулу, где мотором служит CAD-рецепт текущего
+        // шага построения (последний самодостаточный сегмент, ещё не ставший CadOps-образом).
+        // Триггер — вербальный узел фразы, мотор — образ рецепта с Params. Стоит перед обычным путём B:
+        // если рецепта нет или эхо с ним уже есть (дедуп по паре узел+образ), откатываемся к пути B.
+        else if (AppGlobalState.CurActiveVerbalId != 0 &&
+                 _influenceActionSystem != null &&
+                 _influenceActionSystem.LastAppliedCadStepRecipeImageId > 0)
+        {
+          atmz = TryCreateStage2CadEcho();
+          if (atmz != null)
+            ShortLogChannel.Write("Эхо-CAD Автоматизм", "; ");
+          else
+          {
+            atmz = TryCreateStage2EchoWithChainFromStimulusContext();
+            if (atmz != null) ShortLogChannel.Write("Эхо - Автоматизм", "; ");
+          }
+        }
         else if (AppGlobalState.CurActiveVerbalId != 0 &&
                  _mirrorAutomatizmService != null &&
                  _verbalBrocaImagesSystem != null &&
@@ -437,6 +454,39 @@ namespace ISIDA.Psychic
       bool hasInfluence = reflex.InfluenceActionIds != null && reflex.InfluenceActionIds.Count > 0;
       bool hasCommand = reflex.CommandPatternIds != null && reflex.CommandPatternIds.Count > 0;
       return hasInfluence || hasCommand;
+    }
+
+    /// <summary>
+    /// Путь B-CAD (стадия 2): эхо-автоматизм, где триггером служит вербальный узел фразы, а мотором —
+    /// CAD-рецепт последнего самодостаточного сегмента построения (<see cref="InfluenceActionSystem.LastAppliedCadStepRecipeImageId"/>).
+    /// </summary>
+    /// <remarks>
+    /// Цепочки на стадии 2 нет: одно звено = один рецепт. Цепочка нарастает на стадии 3 в
+    /// <see cref="MirrorAutomatizmService"/>, а автоматизм, созданный здесь, служит её якорем.
+    /// Дедуп «чего ещё нет как CAD-образа» не отдельной проверкой: <c>checkUnicum: true</c> внутри
+    /// <see cref="AutomatizmSystem.CreateNewAutomatizm(int, int, bool, AutomatizmConsolidationService.AutomatizmCreationRole)"/>
+    /// отсекает повторное эхо на том же узле с тем же рецептом.
+    /// </remarks>
+    /// <returns>Созданный эхо-автоматизм или null (нет рецепта, узла или эхо уже существует).</returns>
+    private Automatizm TryCreateStage2CadEcho()
+    {
+      int nodeId = AppGlobalState.AutomatizmNodeId;
+      int recipeImageId = _influenceActionSystem.LastAppliedCadStepRecipeImageId;
+
+      if (nodeId <= 0 || recipeImageId <= 0)
+        return null;
+
+      int echoId = _mirrorAutomatizmService != null
+          ? _mirrorAutomatizmService.TryCreateStage2CadEcho(nodeId, recipeImageId)
+          : 0;
+
+      if (echoId <= 0)
+      {
+        Logger.Info($"Путь B-CAD: эхо не создано (узел={nodeId}, рецепт={recipeImageId}) — откат к вербальному эхо");
+        return null;
+      }
+
+      return _automatizmSystem.GetAutomatizmById(echoId);
     }
 
     /// <summary>

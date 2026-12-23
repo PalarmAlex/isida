@@ -957,6 +957,10 @@ SafeDispose(AutomatismExecution, "AutomatismExecution");
         AutomatizmChainsSystem.InitializeInstance(context.AutomatizmSystem);
         context.AutomatizmChainsSystem = AutomatizmChainsSystem.Instance;
 
+        // CAD-ветка сдвига стадии 3 (MirrorAutomatizmService) нарастает цепочку рецептами: ссылка
+        // передаётся явно, без обращения к Instance внутри сервиса.
+        context.MirrorAutomatizmService.SetAutomatizmChainsSystem(context.AutomatizmChainsSystem);
+
         // Шаг 35: Сервис выполнения автоматизмов
         initializationStep = 35;
         AutomatismExecutionService.InitializeWithDependencies(
