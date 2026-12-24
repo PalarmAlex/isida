@@ -72,8 +72,10 @@ namespace Isida.Tests
     /// <summary>Освобождает статические синглтоны после теста.</summary>
     public void Dispose()
     {
-      if (PurposeGeneticImageSystem.IsInitialized)
-        PurposeGeneticImageSystem.Instance.Dispose();
+      // PurposeGeneticImageSystem здесь НЕ диспозим: это синглтон движка, на который ссылаются
+      // другие системы (OrientationReflexSystem, PsychicSystem). Диспоз обнуляет _instance, но
+      // внешние ссылки остаются — и следующий тест, использующий старую ссылку, получает
+      // ObjectDisposedException (случай «висячей ссылки» в полном прогоне).
       if (EvolutionStageService.IsInitialized)
         EvolutionStageService.Instance.Dispose();
     }

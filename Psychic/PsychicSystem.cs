@@ -773,6 +773,21 @@ namespace ISIDA.Psychic
 
         // Лог «СТИМУЛ:» уже записан в начале метода (до проверки стадии).
 
+        // Стадия 2 (D21): CAD-эхо-автоматизм создаётся на вербальном узле, поэтому дерево
+        // активируется вербальными условиями (cadPhraseId=0 — wildcard 9-го уровня). Если
+        // передать cadId>0, защита D27 отменяет активацию (CAD-узлов со стадии 2 в дереве
+        // нет — их не создаёт никто), путь B-CAD в GetAutomatizmByGeneticPurpose становится
+        // недостижимым («курица и яйцо»). cadPhraseId сохраняется только для диагностики.
+        int treeCadId = cadId;
+        if (AppGlobalState.EvolutionStage == 2 &&
+            AppGlobalState.CurActiveVerbalId != 0 &&
+            (_influenceActionSystem?.LastAppliedCadStepRecipeImageId ?? 0) > 0)
+        {
+          Logger.Info($"Стадия 2, CAD-рецепт шага: активация дерева по вербальным условиям " +
+              $"(cadPhraseId={cadId} → в дерево 0), recipeImageId={_influenceActionSystem.LastAppliedCadStepRecipeImageId}");
+          treeCadId = 0;
+        }
+
         Automatizm atmz = null;
         int automatizmNodeId = AutomatizmTreeActivation(
             currentBaseId,
@@ -783,7 +798,7 @@ namespace ISIDA.Psychic
             verbIdForTree,
             commandIdForTree,
             visualColorId,
-            cadId);
+            treeCadId);
 
         // D22 (стадия 3): живой сдвиг — на CAD-стимуле при существующем предыдущем образе
         // создаётся автоматизм «контекст prev-образа → рецепт текущего шага». Строго после
