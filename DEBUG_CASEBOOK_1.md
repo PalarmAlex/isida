@@ -1294,3 +1294,21 @@
 - **Проверка:** `dotnet build isida.csproj -c Debug --no-restore` → 0/0. Полный прогон `dotnet test tests/Isida.Tests/Isida.Tests.csproj` → **947/947**. Новый регресс: `tests\Isida.Tests\CadEchoLivePathRegressionTests.cs` — `VerbalStimulus_WithCadRecipe_Stage2_CreatesCadEchoThroughRealPath` (живой путь `ApplyMultipleInfluenceActions` → `ActiveFromPhrase` → `SensorActivation` → дерево → `OrientationReflex_1` → `GetAutomatizmByGeneticPurpose` → путь B-CAD; проверяется `AutomatizmNodeId > 0`, `CadPhraseId == 0` у активированного узла и мотор-CAD-рецепт `ActionsImageID == recipeId` на ветке) и контрольный `VerbalStimulus_WithoutCadRecipe_Stage2_CreatesVerbalEcho` (без рецепта — вербальное эхо, путь B не сломан).
 - **Побочный дефект тестовой инфраструктуры (в заходе):** в полном прогоне стал падать `Stage2SelectiveCloneRegressionTests.OrientationReflex1_Stage2_WithConditionalFlag_CreatesClone` — только в комбинации с новым классом. Причина: `GlobalTimerResetOnPreRunTests.Dispose()` диспозил синглтон `PurposeGeneticImageSystem` (обнуляя `_instance`), а `OrientationReflexSystem`, инициализированный новым классом раньше, продолжал держать ссылку на disposed-экземпляр → `ObjectDisposedException` в `GetPurposeGeneticImage()` (лог `SaveErrors.log` не обновлялся — исключение глоталось `catch` в `GetAutomatizmByGeneticPurpose` и возвращало `null`). Исправление: из `GlobalTimerResetOnPreRunTests.Dispose()` убран диспоз `PurposeGeneticImageSystem` (тест от него не зависит; синглтоны движка, на которые держат ссылки другие системы, тест диспозить не должен).
 - **Эвристики:** → E66.
+
+## Случай 62. Tooltip таблицы автоматизмов в студии AIStudio — «нет cad-образа» при работающем автоматизме
+
+- **Дата / сборка:** 2026-12-25, разбор по коду (HEAD).
+- **Симптом:** пользователь прогнал сценарий, автоматизм создался, деталь отрисовывает — работает. Но в таблице автоматизмов в студии AIStudio tooltip для образа действия показывает «нет cad-образа», цепочки тоже нет. Вопрос: как он отрабатывает? Tooltip врет?
+- **Область:** `Common\AgentLogCellTooltipProvider.cs` (`GetAutomatizmTooltip`, `FormatAutomatizmActionsImageTooltip`, `TryGetAutomatizmActionsImageData`, `AutomatizmActionsImageData`), `ActionsImagesSystem` (ISIDA).
+- **Гипотезы и проверки:**
+  1. *Автоматизм создан с `CadPhraseId = 0` (вербально), но работает через путь B-CAD (мотор пришёл CAD-стимулом)* — **корень**: автоматизм создан на стадии 2, когда CAD-узлов ещё нет. D27 (кросс-канальная защита) блокирует CAD-стимул → подмена `cadId → treeCadId = 0` (wildcard) перед активацией дерева. Автоматизм создаётся вербально с `CadPhraseId = 0`, но мотор активируется через путь B-CAD.
+  2. *Tooltip не показывает Params (где сидит CadOps-рецепт)* — **корень**: `AutomatizmActionsImageData` не имел полей `Params` и `CadPhraseId` — DTO не передавало их из `ActionsImage`, и `FormatAutomatizmActionsImageTooltip` не мог их отобразить.
+  3. *Разделение ID по диапазонам (2000000+ vs 3000000+)* — **опровергнуто**: в коде НЕТ разделения ID по диапазонам. Node IDs — монотонный счётчик `_lastAutomatizmNodeId++`. Разделение каналов — исключительно через поле `CadPhraseId` на уровне 8 дерева.
+- **Корень:** (1) Автоматизм создан вербально (стадия 2, CadPhraseId=0) → работает через путь B-CAD; (2) DTO `AutomatizmActionsImageData` не передавало `Params`/`CadPhraseId` → tooltip не показывал CadOps-рецепт.
+- **Исправление:**
+  1. `AutomatizmActionsImageData`: добавлены поля `Params` (Dictionary<string, string>) и `CadPhraseId` (int).
+  2. `TryGetAutomatizmActionsImageData`: заполнение `Params = actionsImage.Params` и `CadPhraseId = actionsImage.CadPhraseId`.
+  3. `GetAutomatizmTooltip`: при копировании для snapshot — копирование `Params`/`CadPhraseId`.
+  4. `FormatAutomatizmActionsImageTooltip`: добавлена секция «CadOps-рецепт:» (если `Params` содержит sessionId/token_sequence/fingerprint) и «CadPhraseId:» (если > 0).
+- **Проверка:** сборка AIStudio через MSBuild/Visual Studio (не `dotnet build` — WPF-проект с XAML-компиляцией). Регрессионный тест невозможен — `GetAutomatizmTooltip` зависит от синглтонов `AutomatizmSystem.Instance`, `ActionsImagesSystem.Instance`, `SensorySystem.Instance.VerbalChannel`. По правилам AGENTS.md: «Если тест объективно невозможен — обоснуйте это в разборе случая».
+- **Эвристики:** → E67.
