@@ -142,6 +142,13 @@ namespace ISIDA.Psychic.Automatism
       public int VisualColorId { get; set; }
 
       /// <summary>
+      /// ID узла CadOp-фразы (<c>CadOpPhrases</c>) — отдельное поле CAD-канала (PLAN-4 D21).
+      /// <see cref="PhraseIdList"/> остаётся чисто вербальным: ID вербального и CAD-деревьев —
+      /// разные пространства, класть CAD-узел в <see cref="PhraseIdList"/> нельзя. 0 — CAD-фраза не задана.
+      /// </summary>
+      public int CadPhraseId { get; set; }
+
+      /// <summary>
       /// Параметры моторного действия (ключ → значение).
       /// <para>
       /// Используются для передачи параметров в среду-хост (Velum, AIStudio)
@@ -470,7 +477,8 @@ namespace ISIDA.Psychic.Automatism
     int visualColorId,
     bool checkUnicum,
     Dictionary<string, string> @params = null,
-    bool allowEmptyLists = false)
+    bool allowEmptyLists = false,
+    int cadPhraseId = 0)
     {
       if (!AgentVisualColor.IsValidCode(visualColorId))
         visualColorId = AgentVisualColor.White;
@@ -505,6 +513,7 @@ namespace ISIDA.Psychic.Automatism
         ToneId = toneId,
         MoodId = moodId,
         VisualColorId = visualColorId,
+        CadPhraseId = cadPhraseId,
         Params = @params != null ? new Dictionary<string, string>(@params, StringComparer.OrdinalIgnoreCase) : new Dictionary<string, string>()
       };
 
@@ -889,7 +898,8 @@ namespace ISIDA.Psychic.Automatism
             FileValidator.FileHeaders.ActionsImagesKind,
             FileValidator.FileHeaders.ActionsImagesVisualColorId,
             FileValidator.FileHeaders.ActionsImagesCommandPatternIdList,
-            FileValidator.FileHeaders.ActionsImagesParams
+            FileValidator.FileHeaders.ActionsImagesParams,
+            FileValidator.FileHeaders.ActionsImagesCadPhraseId
           };
 
           File.WriteAllLines(filePath, lines);
@@ -951,12 +961,17 @@ namespace ISIDA.Psychic.Automatism
             // 9-е поле (Params) опционально в старых файлах (как пусто)
             var @params = parts.Length > 8 ? AddUtils.ParseParams(parts[8]) : null;
 
+            // 10-е поле (CadPhraseId) опционально в старых файлах (как 0)
+            int cadPhraseId = 0;
+            if (parts.Length > 9 && int.TryParse(parts[9].Trim(), out int parsedCad))
+              cadPhraseId = parsedCad;
+
             // При загрузке из файла НЕ проверяем уникальность и НЕ фильтруем «пустые» наборы —
             // должны восстановить все записи как есть. Образ рецепта CAD-сессии/звена намеренно
             // не имеет ни моторных действий, ни фраз, ни командных паттернов (всё живёт в Params),
             // поэтому фильтр пустых наборов молча выбрасывал бы его при загрузке: автоматизм,
             // сохранённый ссылкой на такой образ, оставался бы с висячей ссылкой (ActionsImageID → null).
-            CreateActionsImageCore(id, kind, actIdList, phraseIdList, commandPatternIdList, toneId, moodId, visualColorId, false, @params, allowEmptyLists: true);
+            CreateActionsImageCore(id, kind, actIdList, phraseIdList, commandPatternIdList, toneId, moodId, visualColorId, false, @params, allowEmptyLists: true, cadPhraseId);
           }
         }
         finally
@@ -1003,7 +1018,8 @@ namespace ISIDA.Psychic.Automatism
           FileValidator.FileHeaders.ActionsImagesKind,
           FileValidator.FileHeaders.ActionsImagesVisualColorId,
           FileValidator.FileHeaders.ActionsImagesCommandPatternIdList,
-          FileValidator.FileHeaders.ActionsImagesParams
+          FileValidator.FileHeaders.ActionsImagesParams,
+          FileValidator.FileHeaders.ActionsImagesCadPhraseId
         };
 
         foreach (var kvp in _actionsImages.OrderBy(x => x.Key))
@@ -1021,12 +1037,13 @@ namespace ISIDA.Psychic.Automatism
           line += $"{v.Kind}|";
           line += $"{v.VisualColorId}|";
           line += AddUtils.IntListToString(v.CommandPatternIdList) + "|";
-          line += AddUtils.ParamsToString(v.Params);
+          line += AddUtils.ParamsToString(v.Params) + "|";
+          line += $"{v.CadPhraseId}";
 
           lines.Add(line);
         }
 
-        var minLinesCount = lines.Count == 9 ? 9 : 10;
+        var minLinesCount = lines.Count == 10 ? 10 : 11;
         var result = FileValidator.SafeSaveFile(
             GetActionsImagesFilePath(),
             lines,

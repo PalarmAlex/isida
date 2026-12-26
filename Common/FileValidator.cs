@@ -110,7 +110,7 @@ namespace ISIDA.Common
       public const string PropertiesIsDead = "IsDead|";
 
       // Образы действий симбионта для психики
-      public const string ActionsImagesFormat = "# ID|ActIdList|PhraseIdList|ToneID|MoodID|Kind|VisualColorID|CommandPatternIdList|Params";
+      public const string ActionsImagesFormat = "# ID|ActIdList|PhraseIdList|ToneID|MoodID|Kind|VisualColorID|CommandPatternIdList|Params|CadPhraseId";
       public const string ActionsImagesActIdList = "# ActIdList: ID образа действий с Пульта (через запятую)";
       public const string ActionsImagesPhraseIdList = "# PhraseIdList: ID фраз (через запятую)";
       public const string ActionsImagesToneId = "# ToneID: ID тона сообщения: -1=Вялый, 0=Нормальный, 1=Повышенный";
@@ -119,6 +119,7 @@ namespace ISIDA.Common
       public const string ActionsImagesVisualColorId = "# VisualColorID: зрительный канал (AgentVisualColor): 0=белый, 1=чёрный, 2–8=спектр; при отсутствии столбца в старых файлах подразумевается 0";
       public const string ActionsImagesCommandPatternIdList = "# CommandPatternIdList: ID паттернов CommandChannel PhraseTree (через запятую); столбец опционален в старых файлах (как пусто)";
       public const string ActionsImagesParams = "# Params: параметры моторного действия key1=value1;key2=value2; столбец опционален в старых файлах (как пусто)";
+      public const string ActionsImagesCadPhraseId = "# CadPhraseId: ID узла CadOpPhrases (CAD-канал); столбец опционален в старых файлах (как 0)";
 
       // Образы действий с пульта для психики
       public const string InfluenceActionsImagesFormat = "# ID|ActIdList";
