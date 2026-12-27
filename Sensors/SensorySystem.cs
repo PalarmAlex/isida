@@ -268,6 +268,8 @@ namespace ISIDA.Sensors
       "cad.sketch.create",
       "cad.feature.extrude",
       "cad.feature.cut",
+      "cad.feature.fillet",
+      "cad.feature.chamfer",
       "cad.plane.front",
       "cad.plane.top",
       "cad.plane.right",
@@ -276,27 +278,78 @@ namespace ISIDA.Sensors
     };
 
     /// <summary>
-    /// Создаёт файл первичников Cad-канала со стартовым словарём токенов, если он отсутствует.
+    /// Создаёт файл первичников Cad-канала со стартовым словарём токенов, если он отсутствует,
+    /// и дописывает в существующий файл токены, которых в нём ещё нет.
     /// Формат строки: <c>токен|#|ID</c> (ID — порядковый номер в словаре, начиная с 1).
     /// </summary>
+    /// <remarks>
+    /// Дописывание обязательно: <c>VerbalSensorChannel.ResolvePrimaryIds</c> молча пропускает
+    /// токен, которого нет в словаре первичников, — новый токен операции (например
+    /// <c>cad.feature.fillet</c>) никогда не попал бы в дерево на уже развёрнутых машинах.
+    /// </remarks>
     /// <param name="filePath">Полный путь к файлу первичников.</param>
     private static void EnsureCadPrimariesFile(string filePath)
     {
-      if (File.Exists(filePath))
-        return;
-
       var directory = Path.GetDirectoryName(filePath);
       if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
         Directory.CreateDirectory(directory);
 
-      var lines = new List<string>(CadOpsPrimaryTokens.Length + 1)
+      if (!File.Exists(filePath))
       {
-        "# Формат: Токен|#|ID (атомарные первичники CadOps)"
-      };
-      for (int i = 0; i < CadOpsPrimaryTokens.Length; i++)
-        lines.Add($"{CadOpsPrimaryTokens[i]}|#|{i + 1}");
+        var newLines = new List<string>(CadOpsPrimaryTokens.Length + 1)
+        {
+          "# Формат: Токен|#|ID (атомарные первичники CadOps)"
+        };
+        for (int i = 0; i < CadOpsPrimaryTokens.Length; i++)
+          newLines.Add($"{CadOpsPrimaryTokens[i]}|#|{i + 1}");
 
-      File.WriteAllLines(filePath, lines);
+        File.WriteAllLines(filePath, newLines);
+        return;
+      }
+
+      var known = new HashSet<string>(StringComparer.Ordinal);
+      int maxId = 0;
+      foreach (string line in File.ReadAllLines(filePath))
+      {
+        string text = (line ?? string.Empty).Trim();
+        if (text.Length == 0 || text.StartsWith("#", StringComparison.Ordinal))
+          continue;
+
+        string[] parts = text.Split('|');
+        if (parts.Length < 2)
+          continue;
+
+        string token = parts[0].Trim();
+        if (token.Length == 0)
+          continue;
+
+        known.Add(token);
+
+        int id;
+        if (int.TryParse(parts[1].Trim(), out id) && id > maxId)
+          maxId = id;
+      }
+
+      var missing = new List<string>();
+      foreach (string token in CadOpsPrimaryTokens)
+      {
+        if (known.Contains(token))
+          continue;
+
+        missing.Add($"{token}|#|{++maxId}");
+      }
+
+      if (missing.Count == 0)
+        return;
+
+      try
+      {
+        File.AppendAllLines(filePath, missing);
+      }
+      catch (IOException)
+      {
+        // Файл занят другим процессом — словарь останется прежним, токен будет пропущен.
+      }
     }
 
     private void SubscribeToEvents()
